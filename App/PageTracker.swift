@@ -45,6 +45,8 @@ struct PageTracker {
     private var nearbyProposal: Proposal?
     /// From `check`: the page is somewhere else.
     private var farProposal: Proposal?
+    /// From `correctSize`: the first guess of the size was wrong.
+    private var sizeProposal: Proposal?
 
     static let viewsNeeded = 4
 
@@ -54,6 +56,8 @@ struct PageTracker {
         /// Corrections below this are drift and applied smoothly. Larger ones
         /// mean that the paper was moved.
         static let smallShift: Float = 0.004
+        /// A size that is off by more than this was a wrong first fit.
+        static let wrongSize: Float = 0.003
         static let smoothing: Float = 0.3
         /// Corrections below this are left alone, so the picture never trembles.
         static let tinyShift: Float = 0.0005
@@ -95,6 +99,7 @@ struct PageTracker {
         views = []
         nearbyProposal = nil
         farProposal = nil
+        sizeProposal = nil
     }
 
     /// Fits a page to the edges in one picture. At least three sides must show.
@@ -129,6 +134,8 @@ struct PageTracker {
         sides = finder.findSides(of: page, in: image, camera: camera, searchDistance: Limits.search)
         let view = PageSolver.View(camera: camera, sides: sides)
 
+        if !isMeasured, correctSize(view, time: time) { return }
+
         // One side alone could be the edge of a sleeve or a ruler.
         guard showsCorner(sides),
               let solution = solver.solve(page, views: [view], freedom: .place),
@@ -151,6 +158,22 @@ struct PageTracker {
         } else {
             consider(solution.page, as: \.nearbyProposal, time: time)
         }
+    }
+
+    /// The first fit can stop at a wrong line. While all four sides are in plain
+    /// view, the size may still change. Returns true if it did.
+    private mutating func correctSize(_ view: PageSolver.View, time: Double) -> Bool {
+        guard let page, view.sides.count == 4, view.sides.allSatisfy(\.isGood),
+              let solution = solver.solve(page, views: [view], freedom: .placeAndSize),
+              solution.mismatch < Limits.mismatch,
+              max(abs(solution.page.width - page.width), abs(solution.page.height - page.height))
+                > Limits.wrongSize
+        else {
+            sizeProposal = nil
+            return false
+        }
+        consider(solution.page, as: \.sizeProposal, time: time)
+        return sizeProposal == nil
     }
 
     /// True when two sides that meet in a corner can both be seen.
@@ -233,8 +256,9 @@ struct PageTracker {
             // A far proposal outlives a near one: a lifted sheet also looks as
             // if it had slid a little.
             nearbyProposal = nil
-            if kind == \.farProposal {
+            if kind != \.nearbyProposal {
                 farProposal = nil
+                sizeProposal = nil
             }
             views = [] // They showed the page in its old place.
         }
