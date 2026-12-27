@@ -35,6 +35,7 @@ struct DeveloperView: View {
                     .background(.black, in: RoundedRectangle(cornerRadius: 8))
                 Text(numbers)
                     .font(.system(size: 11, design: .monospaced))
+                    .lineLimit(nil) // The buttons around it are limited to one line.
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             MovementGraph(values: session.details.graph, label: graphLabel)

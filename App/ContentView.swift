@@ -170,6 +170,7 @@ struct ContentView: View {
         }
         .lineLimit(1)
         .minimumScaleFactor(0.6)
+        .fixedSize(horizontal: false, vertical: true) // The panels get the height they need.
         .padding(12)
         .background(.black.opacity(0.75))
     }
