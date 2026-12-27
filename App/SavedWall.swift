@@ -3,8 +3,9 @@ import UIKit
 
 /// A wall with its picture, saved to go on with later: ARKit's map of the room
 /// and everything about the picture.
-struct SavedWall {
+struct SavedWall: @unchecked Sendable {
     private struct Details: Codable {
+        var anchorID: UUID
         var pictureName: String
         var layout: PictureLayout
         var filter: PictureFilter
@@ -14,6 +15,8 @@ struct SavedWall {
     }
 
     var map: ARWorldMap
+    /// The anchor in the map that the picture hangs on.
+    var anchorID: UUID
     var picture: TestPicture
     var layout: PictureLayout
     var filter: PictureFilter
@@ -37,6 +40,7 @@ struct SavedWall {
         let mapData = try NSKeyedArchiver.archivedData(withRootObject: map, requiringSecureCoding: true)
         let columns = [board.columns.0, board.columns.1, board.columns.2, board.columns.3]
         let details = Details(
+            anchorID: anchorID,
             pictureName: picture.name,
             layout: layout,
             filter: filter,
@@ -67,6 +71,7 @@ struct SavedWall {
         }
         return SavedWall(
             map: map,
+            anchorID: details.anchorID,
             picture: TestPicture(name: details.pictureName, image: image),
             layout: details.layout,
             filter: details.filter,

@@ -50,8 +50,14 @@ extension CameraView {
     }
 }
 
+/// Something with a straight edge, such as a sleeve, that covers everything on
+/// the page's right side from `from` on. In metres from the page's middle.
+struct SlidingEdge {
+    var from: Float
+}
+
 /// Films the page. `hand` is a strip that covers the page from the lower right.
-func film(_ page: Page, _ camera: CameraView, handWidth: Float = 0, handBrightness: Float = 150) -> [UInt8] {
+func film(_ page: Page, _ camera: CameraView, handWidth: Float = 0, handBrightness: Float = 150, covering edge: SlidingEdge? = nil) -> [UInt8] {
     var pixels = [UInt8](repeating: 0, count: imageWidth * imageHeight)
     for y in 0..<imageHeight {
         for x in 0..<imageWidth {
@@ -69,6 +75,7 @@ func film(_ page: Page, _ camera: CameraView, handWidth: Float = 0, handBrightne
                 let alongArm = (spot.right - spot.up) * 0.7071
                 let acrossArm = (spot.right + spot.up) * 0.7071
                 if handWidth > 0, alongArm > -0.02, abs(acrossArm) < handWidth / 2 { brightness = handBrightness }
+                if let edge, spot.right > edge.from { brightness = 120 }
             }
             brightness += noise.next()
             pixels[y * imageWidth + x] = UInt8(max(0, min(255, brightness)))

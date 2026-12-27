@@ -1,6 +1,6 @@
 #!/bin/bash
 # Takes pictures of the app's screens in the iPhone simulator, and prints them
-# in the build log as text (base64). Needs a Mac with Xcode, after "xcodegen generate".
+# in the build log as text (base64). Needs a Mac with Xcode, after "./make-project.sh".
 set -e
 cd "$(dirname "$0")/../.."
 

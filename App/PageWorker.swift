@@ -105,14 +105,14 @@ actor PageWorker {
     }
 
     private func followPage(_ input: Input, _ image: GrayImage) {
-        tracker.follow(image: image, camera: input.camera)
+        tracker.follow(image: image, camera: input.camera, time: input.time)
 
         guard input.time - lastSearch >= searchInterval, let page = tracker.page else { return }
         lastSearch = input.time
 
         for corners in detector.findCorners(in: input.picture) {
-            if let rough = Page(cornerPixels: corners, camera: input.camera, surface: page.pose) {
-                tracker.check(rough, image: image, camera: input.camera)
+            if let rough = Page(cornerPixels: corners, camera: input.camera, surface: page.pose),
+               tracker.check(rough, image: image, camera: input.camera, time: input.time) {
                 return
             }
         }

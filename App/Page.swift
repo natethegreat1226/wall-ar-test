@@ -24,6 +24,17 @@ struct Page {
         zip(corners, other.corners).map { length($0 - $1) }.max() ?? 0
     }
 
+    /// The same sheet turned by 90 degrees, to whichever side comes closer to
+    /// the given direction.
+    func turnedQuarter(towards direction: Vector) -> Page {
+        var result = self
+        result.pose.up = dot(pose.right, direction) >= 0 ? pose.right : -pose.right
+        result.pose.right = cross(result.pose.up, pose.normal)
+        result.width = height
+        result.height = width
+        return result
+    }
+
     /// "Letter", "A4" and so on, if the size is close enough to one.
     var standardSize: StandardSize? {
         StandardSize.all.first { $0.matches(width: width, height: height) }

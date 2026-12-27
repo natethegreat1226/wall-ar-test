@@ -104,6 +104,7 @@ final class PictureSession: ObservableObject {
     func realign() {}
     func saveWall() {}
     func openSavedWall() {}
+    func cancelOpening() {}
     func flag() {}
     func reportText() -> String { "" }
     func saveData() -> URL? { nil }

@@ -30,6 +30,8 @@ final class PictureSession: ObservableObject {
     @Published private(set) var isPlaced = false
     @Published private(set) var isFindingPage = false
     @Published private(set) var isOpeningWall = false
+    /// The latest page look for the screen. It's updated less often than the
+    /// picture itself, because drawing the buttons again costs time.
     @Published private(set) var pageLook = PageWorker.Output()
     @Published private(set) var isSpotMarked = false
     @Published private(set) var lastDrift: Float?
@@ -46,7 +48,7 @@ final class PictureSession: ObservableObject {
         didSet { if mode != oldValue { changeMode() } }
     }
     @Published var layout = PictureLayout() {
-        didSet { if layout != oldValue { updatePicture() } }
+        didSet { if layout != oldValue { changeLayout() } }
     }
     /// 0 is invisible, 1 is solid.
     @Published var opacity: Float = 0.7 {
@@ -84,6 +86,12 @@ final class PictureSession: ObservableObject {
 
     private let pageWorker = PageWorker()
     private var workerIsBusy = false
+    /// The latest page look, for the picture in the scene.
+    private var look = PageWorker.Output()
+    private var lastFrameTime: TimeInterval = 0
+    /// Set when the picture was moved on a wall, so the mask has to learn again.
+    private var maskIsOutdated = false
+    private var lastLayoutChange = Date()
     /// Goes up when the scene is cleared, so that late answers are ignored.
     private var sceneNumber = 0
 
@@ -93,8 +101,9 @@ final class PictureSession: ObservableObject {
 
     private var markedSpot: PicturePose.Spot?
     /// Set while a picture hangs on a guessed wall that may still improve.
-    private var guessedWall: (pose: PicturePose, viewer: Vector)?
-    private var wallToOpen: SavedWall?
+    private var guessedWall: (pose: PicturePose, viewer: Vector, time: Date)?
+    /// Set while ARKit looks for a saved wall. Frames up to `after` are from before.
+    private var wallToOpen: (wall: SavedWall, after: TimeInterval)?
     private var noticeTask: Task<Void, Never>?
 
     private var report = TestReport()
@@ -142,20 +151,29 @@ final class PictureSession: ObservableObject {
     }
 
     private func changeMode() {
+        pageLook = PageWorker.Output()
         clearScene()
         runCamera()
         log("changed to \(mode.rawValue.lowercased()) mode")
     }
 
-    private func runCamera(options: ARSession.RunOptions = [], map: ARWorldMap? = nil) {
+    private func runCamera(options: ARSession.RunOptions = []) {
         let configuration = ARWorldTrackingConfiguration()
         configuration.planeDetection = [.vertical, .horizontal]
-        configuration.initialWorldMap = map
+        configuration.initialWorldMap = wallToOpen?.wall.map
         // Without depth, because the picture is always behind the hand.
         if handMethod == .apple, Self.availableHandMethods.contains(.apple) {
             configuration.frameSemantics.insert(.personSegmentation)
         }
         arView.session.run(configuration, options: options)
+
+        // ARKit switches the light off when it starts, so it's set again after that.
+        if lightIsOn {
+            Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                updateLight()
+            }
+        }
     }
 
     // MARK: - Placing the picture
@@ -169,7 +187,7 @@ final class PictureSession: ObservableObject {
         layout.up = 0
         board.place(at: surface.pose)
         if surface.quality != .measured {
-            guessedWall = (surface.pose, frame.camera.transform.position)
+            guessedWall = (surface.pose, frame.camera.transform.position, Date())
         }
         didPlace()
         log("picture placed, surface \(surface.quality.rawValue), \(centimetres(layout.width)) cm wide")
@@ -195,7 +213,14 @@ final class PictureSession: ObservableObject {
         updateDeveloperMarks()
     }
 
+    /// Gives up on finding the saved wall and begins a new map of the room.
+    func cancelOpening() {
+        clearScene()
+        log("opening cancelled")
+    }
+
     private func clearScene() {
+        let wasOpening = isOpeningWall
         board.remove()
         markedSpot = nil
         guessedWall = nil
@@ -205,11 +230,17 @@ final class PictureSession: ObservableObject {
         isOpeningWall = false
         isSpotMarked = false
         lastDrift = nil
-        pageLook = PageWorker.Output()
+        look = PageWorker.Output()
+        pageLook = look
         updateDeveloperMarks()
 
         sceneNumber += 1
         Task { await pageWorker.reset() }
+
+        if wasOpening {
+            // Otherwise ARKit keeps looking for the old room.
+            runCamera(options: [.resetTracking, .removeExistingAnchors])
+        }
     }
 
     private func findSurface() -> SurfaceFinder.Surface? {
@@ -217,16 +248,21 @@ final class PictureSession: ObservableObject {
     }
 
     /// Moves the picture from a guessed wall to the real one, once ARKit has
-    /// measured it.
-    private func improveGuessedWall() {
-        guard let guess = guessedWall,
-              let wall = surfaceFinder.measuredWall(near: guess.pose, seenFrom: guess.viewer),
-              let anchor = board.anchor
+    /// measured it. This only happens shortly after placing, because a picture
+    /// must not jump while someone is drawing.
+    private func improveGuessedWall(_ frame: ARFrame) {
+        guard let guess = guessedWall else { return }
+        guard !isLocked, Date().timeIntervalSince(guess.time) < 15 else {
+            guessedWall = nil
+            return
+        }
+        guard let wall = surfaceFinder.measuredWall(near: guess.pose, seenFrom: guess.viewer),
+              let anchor = board.anchorTransform(in: frame)
         else { return }
 
         // The board hangs on the anchor, so its place is relative to that.
         let moved = length(wall.center - guess.pose.center)
-        board.transform = anchor.transform.inverse * simd_float4x4(wall)
+        board.transform = anchor.inverse * simd_float4x4(wall)
         guessedWall = nil
         restartHandMask()
         log("wall measured, picture moved \(centimetres(moved, digits: 1)) cm onto it")
@@ -259,7 +295,14 @@ final class PictureSession: ObservableObject {
     }
 
     private var pictureSize: (width: Float, height: Float) {
-        layout.size(shape: picture.shape, page: mode == .paper ? pageLook.page : nil)
+        layout.size(shape: picture.shape, page: mode == .paper ? look.page : nil)
+    }
+
+    private func changeLayout() {
+        lastLayoutChange = Date()
+        // The watched part of a wall moves along with the picture.
+        maskIsOutdated = mode == .wall && handMethod == .ours
+        updatePicture()
     }
 
     private func updatePicture() {
@@ -294,6 +337,7 @@ final class PictureSession: ObservableObject {
         guard let camera = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
               camera.hasTorch, (try? camera.lockForConfiguration()) != nil
         else {
+            if lightIsOn { lightIsOn = false }
             show(notice: "The light can't be used right now.")
             return
         }
@@ -303,9 +347,29 @@ final class PictureSession: ObservableObject {
 
     // MARK: - Following the paper and the hand
 
+    /// The shortest time between two looks, in seconds. A hot phone gets a rest.
+    private var lookInterval: TimeInterval {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal, .fair: return 0.06
+        default: return 0.15
+        }
+    }
+
     /// Gives the worker the next camera picture, if it's ready for one.
     private func startLook(_ frame: ARFrame) {
-        guard !workerIsBusy, let job = nextJob() else { return }
+        // While ARKit is unsure where the phone is, the page would move wrongly.
+        guard !workerIsBusy, case .normal = frame.camera.trackingState,
+              frame.timestamp >= lastFrameTime + lookInterval,
+              let job = nextJob()
+        else { return }
+        lastFrameTime = frame.timestamp
+
+        if maskIsOutdated {
+            // Wait until the picture lies still again.
+            guard Date().timeIntervalSince(lastLayoutChange) > 0.4 else { return }
+            maskIsOutdated = false
+            restartHandMask()
+        }
 
         // Until the page has an anchor, places are measured from the room's origin.
         var origin = matrix_identity_float4x4
@@ -337,7 +401,7 @@ final class PictureSession: ObservableObject {
         switch mode {
         case .paper where isFindingPage:
             return findSurface().map { .find(on: $0.pose) }
-        case .paper where pageLook.page != nil:
+        case .paper where look.page != nil:
             return .follow
         case .wall where isPlaced && handMethod == .ours:
             return .watchWall(watchedWall)
@@ -363,10 +427,11 @@ final class PictureSession: ObservableObject {
         )
     }
 
-    private func use(_ look: PageWorker.Output) async {
-        let old = pageLook
-        guard let page = look.page else {
-            pageLook = look
+    private func use(_ newLook: PageWorker.Output) async {
+        let old = look
+        guard let page = newLook.page else {
+            look = newLook
+            publishLook()
             updateHandMask()
             return
         }
@@ -376,23 +441,37 @@ final class PictureSession: ObservableObject {
             board.place(at: page.pose)
             await pageWorker.makePageTheOrigin()
             guard number == sceneNumber else { return } // Cleared in the meantime.
-            pageLook = look
+            look = newLook
+            publishLook()
             didPlace()
-            log("page found, \(pageSizeText(page)), \(Int(look.milliseconds)) ms")
+            log("page found, \(pageSizeText(page)), \(Int(newLook.milliseconds)) ms")
             return
         }
 
-        pageLook = look
+        look = newLook
+        publishLook()
         board.transform = simd_float4x4(page.pose)
         if showsDeveloperMarks {
-            board.edgeMarks.update(page: page, sides: look.sides)
+            board.edgeMarks.update(page: page, sides: newLook.sides)
         }
         if old.page?.width != page.width || old.page?.height != page.height {
             updatePicture()
         } else {
             updateHandMask()
         }
-        logChanges(from: old, to: look, page: page)
+        logChanges(from: old, to: newLook, page: page)
+    }
+
+    /// Shows the look on the screen right away if something important changed.
+    /// The numbers in between follow four times a second, see `updateDetails`.
+    private func publishLook() {
+        let changed = look.status != pageLook.status
+            || look.isMeasured != pageLook.isMeasured
+            || look.viewCount != pageLook.viewCount
+            || (look.page == nil) != (pageLook.page == nil)
+        if changed {
+            pageLook = look
+        }
     }
 
     private func logChanges(from old: PageWorker.Output, to look: PageWorker.Output, page: Page) {
@@ -417,17 +496,17 @@ final class PictureSession: ObservableObject {
     }
 
     private func restartHandMask() {
-        pageLook.covered = nil
+        look.covered = nil
         updateHandMask()
         Task { await pageWorker.resetHandMask() }
     }
 
     private func updateHandMask() {
-        guard handMethod == .ours, let covered = pageLook.covered, pageLook.coveredShare > 0 else {
+        guard handMethod == .ours, let covered = look.covered, look.coveredShare > 0 else {
             board.picture.applyMask(nil)
             return
         }
-        let watched = pageLook.page ?? watchedWall
+        let watched = look.page ?? watchedWall
         // A watched part of a wall is centred on the picture already.
         var placeOnWatched = layout
         if mode == .wall {
@@ -453,20 +532,31 @@ final class PictureSession: ObservableObject {
     /// Saves the room and the picture, to go on with a mural another day.
     func saveWall() {
         let session = arView.session
+        let status = session.currentFrame?.worldMappingStatus ?? .notAvailable
+        guard status == .mapped || status == .extending else {
+            show(notice: "ARKit doesn't know the room well enough yet. Walk along the wall a little, then save.")
+            return
+        }
         Task {
             do {
                 let map = try await session.currentWorldMap()
-                try SavedWall(
+                guard map.anchors.contains(where: { $0.identifier == board.anchor?.identifier }) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                let wall = SavedWall(
                     map: map,
+                    anchorID: board.anchor?.identifier ?? UUID(),
                     picture: picture,
                     layout: layout,
                     filter: filter,
                     opacity: opacity,
                     board: board.transform
-                ).save()
+                )
+                // Writing a large map takes a moment, so it's done in the background.
+                try await Task.detached { try wall.save() }.value
                 hasSavedWall = true
                 show(notice: "Wall saved.")
-                log("wall saved, map \(session.currentFrame?.worldMappingStatus.summary ?? "none")")
+                log("wall saved, map \(status.summary)")
             } catch {
                 show(notice: "Couldn't save. Look around the room a little more, then try again.")
                 log("wall not saved: \(error.localizedDescription)")
@@ -485,9 +575,9 @@ final class PictureSession: ObservableObject {
             opacity = wall.opacity
             filter = wall.filter
             preparePicture()
-            wallToOpen = wall
+            wallToOpen = (wall, after: arView.session.currentFrame?.timestamp ?? 0)
             isOpeningWall = true
-            runCamera(options: [.resetTracking, .removeExistingAnchors], map: wall.map)
+            runCamera(options: [.resetTracking, .removeExistingAnchors])
             log("opening the saved wall")
         } catch {
             show(notice: "The saved wall couldn't be opened.")
@@ -497,8 +587,9 @@ final class PictureSession: ObservableObject {
 
     /// Hangs the picture back up as soon as ARKit recognizes the room.
     private func finishOpeningWall(_ frame: ARFrame) {
-        guard let wall = wallToOpen, case .normal = frame.camera.trackingState,
-              let anchor = frame.anchors.first(where: { $0.name == SceneBoard.anchorName })
+        guard let (wall, openedAt) = wallToOpen, frame.timestamp > openedAt + 0.5,
+              case .normal = frame.camera.trackingState,
+              let anchor = frame.anchors.first(where: { $0.identifier == wall.anchorID })
         else { return }
 
         board.attach(to: anchor, transform: wall.board)
@@ -567,10 +658,10 @@ final class PictureSession: ObservableObject {
             if isBlinking {
                 updateVisibility()
             }
-            if elapsedTime >= lastStatus + 0.1 {
+            // Before placing, the crosshair must react quickly. Later it hardly matters.
+            if elapsedTime >= lastStatus + (isPlaced ? 0.5 : 0.1) {
                 lastStatus = elapsedTime
                 updateStatus()
-                improveGuessedWall()
             }
             if let frame = arView.session.currentFrame {
                 startLook(frame)
@@ -579,6 +670,7 @@ final class PictureSession: ObservableObject {
                 }
                 if elapsedTime >= lastDetails + 0.25 {
                     lastDetails = elapsedTime
+                    improveGuessedWall(frame)
                     updateDetails(frame)
                 }
                 if elapsedTime >= lastSample + 1 {
@@ -622,14 +714,14 @@ final class PictureSession: ObservableObject {
             correction: board.correction(in: frame)
         )
         sample.temperature = ProcessInfo.processInfo.thermalState.summary
-        sample.covered = pageLook.covered == nil ? nil : pageLook.coveredShare
-        if mode == .paper, pageLook.page != nil {
+        sample.covered = look.covered == nil ? nil : look.coveredShare
+        if mode == .paper, look.page != nil {
             sample.page = TestReport.PageSample(
-                status: pageLook.status.rawValue,
-                edgesVisible: pageLook.edgesVisible,
-                shift: pageLook.shift,
-                mismatch: pageLook.mismatch,
-                milliseconds: pageLook.milliseconds
+                status: look.status.rawValue,
+                edgesVisible: look.edgesVisible,
+                shift: look.shift,
+                mismatch: look.mismatch,
+                milliseconds: look.milliseconds
             )
         }
         return sample
@@ -656,6 +748,7 @@ final class PictureSession: ObservableObject {
         roomMap.add(frame.rawFeaturePoints, camera: cameraPosition, at: elapsedTime)
         guard showsDeveloperMarks else { return }
 
+        pageLook = look
         let pose = board.pose(in: frame)
         let size = pictureSize
         details = DeveloperDetails(
@@ -716,8 +809,8 @@ final class PictureSession: ObservableObject {
             "\(centimetres(size.width)) x \(centimetres(size.height)) cm",
             "hand mask \(handMethod.rawValue.lowercased())",
         ]
-        if let page = pageLook.page {
-            parts.append("page \(pageSizeText(page)) \(pageLook.isMeasured ? "measured" : "estimated")")
+        if let page = look.page {
+            parts.append("page \(pageSizeText(page)) \(look.isMeasured ? "measured" : "estimated")")
         }
         return parts.joined(separator: ", ")
     }

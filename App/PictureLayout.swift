@@ -58,7 +58,7 @@ struct PictureLayout: Codable, Equatable {
 }
 
 /// Which parts of the picture to leave out because a hand is in front of them.
-struct MaskPicture {
+struct MaskPicture: Equatable {
     static let width = 128
     var height: Int
     /// Row by row from the top left. 255 shows the picture, 0 hides it.

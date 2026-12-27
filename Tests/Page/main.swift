@@ -25,6 +25,13 @@ func millimetres(_ page: Page?, from truth: Page) -> Float {
 // 1. Find it from rough corners. ARKit's desk is 6 mm too high on purpose.
 let truth = pageOnDesk(turn: 8)
 var tracker = PageTracker()
+
+/// A clock that goes on by a tenth of a second for every picture.
+var clock = 0.0
+func follow(_ pixels: [UInt8], _ camera: CameraView) {
+    clock += 0.1
+    withImage(pixels) { tracker.follow(image: $0, camera: camera, time: clock) }
+}
 let firstCamera = camera(angleAround: 0, height: 0.45, distance: 0.3)
 let wrongDesk = PicturePose(
     surfacePoint: Vector(0, 0.006, 0), surfaceNormal: Vector(0, 1, 0),
@@ -42,7 +49,7 @@ check(millimetres(tracker.page, from: truth) < 12, "find: \(millimetres(tracker.
 // 2. Walk around it. The size and the desk's height must come out right.
 for angle in stride(from: Float(0), through: 40, by: 4) {
     let view = camera(angleAround: angle, height: 0.45, distance: 0.3)
-    withImage(film(truth, view)) { tracker.follow(image: $0, camera: view) }
+    follow(film(truth, view), view)
 }
 check(tracker.isMeasured, "measure: done after \(tracker.viewCount) views")
 let sizeError = max(abs(tracker.page!.width - 0.216), abs(tracker.page!.height - 0.263)) * 1000
@@ -53,7 +60,7 @@ check(millimetres(tracker.page, from: truth) < 1, "measure: corners are \(millim
 let still = camera(angleAround: 20, height: 0.45, distance: 0.3)
 var worst: Float = 0
 for _ in 0..<8 {
-    withImage(film(truth, still, handWidth: 0.10)) { tracker.follow(image: $0, camera: still) }
+    follow(film(truth, still, handWidth: 0.10), still)
     worst = max(worst, millimetres(tracker.page, from: truth))
 }
 check(worst < 1.5, "hand: at most \(worst) mm off while covered")
@@ -61,33 +68,56 @@ check(worst < 1.5, "hand: at most \(worst) mm off while covered")
 // 4. The paper is pushed 8 mm, which `follow` sees.
 let pushed = pageOnDesk(x: 0.006, z: 0.005, turn: 9)
 for _ in 0..<12 {
-    withImage(film(pushed, still)) { tracker.follow(image: $0, camera: still) }
+    follow(film(pushed, still), still)
 }
 check(millimetres(tracker.page, from: pushed) < 1, "push: \(millimetres(tracker.page, from: pushed)) mm off after a small push")
 
 // 5. The paper is moved 10 cm, which needs a fresh search.
 let moved = pageOnDesk(x: -0.09, z: 0.04, turn: -12)
-let movedCorners = Swift.zip(moved.corners, roughOffsets).map { still.pixel(of: $0)! + $1 }
-for _ in 0..<4 {
-    withImage(film(moved, still)) { image in
-        tracker.follow(image: image, camera: still)
-        let surface = tracker.page!.pose
-        if let rough = Page(cornerPixels: movedCorners, camera: still, surface: surface) {
-            tracker.check(rough, image: image, camera: still)
+/// Follows and searches, as PageWorker does, with corners that are a little off.
+func followAndSearch(_ page: Page, times: Int) {
+    let corners = Swift.zip(page.corners, roughOffsets).map { still.pixel(of: $0)! + $1 }
+    let pixels = film(page, still)
+    for _ in 0..<times {
+        follow(pixels, still)
+        withImage(pixels) { image in
+            if let rough = Page(cornerPixels: corners, camera: still, surface: tracker.page!.pose) {
+                _ = tracker.check(rough, image: image, camera: still, time: clock)
+            }
         }
     }
 }
+followAndSearch(moved, times: 7)
 check(millimetres(tracker.page, from: moved) < 1.5, "move: \(millimetres(tracker.page, from: moved)) mm off after a 10 cm move")
+
+// The paper is turned by 80 degrees, and later lifted by 3 cm.
+let turned = pageOnDesk(x: -0.02, z: 0.02, turn: -92)
+followAndSearch(turned, times: 7)
+check(millimetres(tracker.page, from: turned) < 1.5, "turn: \(millimetres(tracker.page, from: turned)) mm off after a big turn")
+var lifted = turned
+lifted.pose.center.y = 0.03
+followAndSearch(lifted, times: 9)
+check(millimetres(tracker.page, from: lifted) < 3, "lift: \(millimetres(tracker.page, from: lifted)) mm off when lifted by 3 cm")
+followAndSearch(moved, times: 7)
+
+// A sleeve: a straight edge that slides over the page from the right.
+let beforeSleeve = tracker.page!
+for step in 0..<30 {
+    let sleeve = SlidingEdge(from: 0.12 - Float(step) * 0.004)
+    follow(film(moved, still, covering: sleeve), still)
+}
+check(tracker.page!.largestCornerDistance(to: beforeSleeve) < 0.0015,
+      "sleeve: pulled the page by \(tracker.page!.largestCornerDistance(to: beforeSleeve) * 1000) mm")
 
 // 6. Nothing to see: it must stay where it was.
 let before = tracker.page!
 let blank = [UInt8](repeating: 120, count: imageWidth * imageHeight)
-withImage(blank) { tracker.follow(image: $0, camera: still) }
+follow(blank, still)
 check(tracker.status == .holding && tracker.page!.largestCornerDistance(to: before) == 0, "covered: the page stays put")
 
 let picture = film(moved, still)
 let start = Date()
-for _ in 0..<10 { withImage(picture) { tracker.follow(image: $0, camera: still) } }
+for _ in 0..<10 { follow(picture, still) }
 print("time per look here: \(Int(Date().timeIntervalSince(start) * 100)) ms")
 
 exit(failures == 0 ? 0 : 1)

@@ -160,7 +160,9 @@ struct ContentView: View {
 
     @ViewBuilder
     private var placeButton: some View {
-        if session.mode == .wall {
+        if session.isOpeningWall {
+            Button("Cancel") { session.cancelOpening() }
+        } else if session.mode == .wall {
             Button(session.isPlaced ? "Move here" : "Place here") { session.placeOnWall() }
                 .disabled(session.target == .nothing || session.isLocked)
         } else if session.isFindingPage {

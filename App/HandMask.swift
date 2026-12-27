@@ -69,6 +69,8 @@ struct HandMask {
         static let learningSpeed: Float = 0.08
         /// The page isn't judged by its own light when more than this is covered.
         static let mostCovered: Float = 0.5
+        /// The share of the page that must be in the picture to learn it.
+        static let visibleToStart: Float = 0.7
         /// Smaller patches are ignored, as a share of the page.
         static let smallestPatch: Float = 0.002
         /// Seconds until something that lies still counts as part of the page.
@@ -81,6 +83,10 @@ struct HandMask {
         let tones = readSquares(page: page, image: image, camera: camera)
         let isFirstLook = paper == nil
         if isFirstLook {
+            // Don't learn the page from a corner of it.
+            let visible = tones.lazy.filter { $0 != nil }.count
+            guard Float(visible) > Limits.visibleToStart * Float(Self.count) else { return }
+
             let bare = paperTone(tones)
             paper = bare
             known = [Tone](repeating: bare, count: Self.count)

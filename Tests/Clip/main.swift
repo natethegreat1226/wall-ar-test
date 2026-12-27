@@ -49,7 +49,7 @@ for (index, line) in cornerLines.enumerated() {
             _ = tracker.start(with: rough, image: image, camera: view)
         } else {
             let before = Date()
-            tracker.follow(image: image, camera: view)
+            tracker.follow(image: image, camera: view, time: Double(index) / 10)
             times.append(Date().timeIntervalSince(before) * 1000)
         }
     }

@@ -11,6 +11,7 @@ final class PictureEntity {
     private var shownImage: CGImage?
     private var maskTexture: TextureResource?
     private var maskSize = CGSize.zero
+    private var shownMask: MaskPicture?
     private var size = SIMD2<Float>.zero
     private var opacity: Float = 1
 
@@ -33,6 +34,9 @@ final class PictureEntity {
 
     /// Hides the parts of the picture that a hand is in front of. Nil shows it all.
     func applyMask(_ mask: MaskPicture?) {
+        guard mask != shownMask else { return }
+        shownMask = mask
+
         guard let image = mask?.image else {
             if maskTexture != nil {
                 maskTexture = nil
