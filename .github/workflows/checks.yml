@@ -27,8 +27,13 @@ jobs:
       - run: Tests/Mac/run.sh pages
 
   # The Intel Macs at GitHub have no graphics chip that RealityKit can use.
+  # The others are often busy, so two kinds are tried.
   drawing:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
