@@ -84,6 +84,7 @@ func halfMask(coversTop: Bool) -> MaskPicture {
     )
 }
 
+@MainActor
 func testDrawing() throws {
     let picture = PictureEntity()
     picture.show(halfRedImage(), size: [0.8, 0.8], opacity: 1)

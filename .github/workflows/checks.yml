@@ -1,0 +1,35 @@
+# Checks what can be checked without an iPhone, on a Mac at GitHub.
+name: Checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["App/**", "Tests/**", "project.yml", ".github/workflows/checks.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: Tests/run-linux.sh
+
+  drawing-and-pages:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: Tests/Mac/run.sh
+
+  screens:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: ./make-project.sh
+      - run: Tests/Screens/run.sh

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["App/**", "Tests/Mac/**", "Tests/Screens/**", "project.yml", ".github/workflows/build.yml"]
+    paths: ["App/**", "project.yml", ".github/workflows/build.yml"]
 
 permissions:
   contents: write # Needed to add a release.
@@ -49,19 +49,3 @@ jobs:
             --title "Build ${{ github.run_number }}" \
             --notes "Install WallARTest.ipa with Sideloadly. See README.md." \
             --target "${{ github.sha }}"
-
-  # These run beside the build, so a failed check doesn't hold the app file back.
-  drawing-and-pages:
-    runs-on: macos-26-intel
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-      - run: Tests/Mac/run.sh
-
-  screens:
-    runs-on: macos-26-intel
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-      - run: ./make-project.sh
-      - run: Tests/Screens/run.sh

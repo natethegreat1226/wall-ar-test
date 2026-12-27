@@ -6,4 +6,10 @@ folder=$(mktemp -d)
 swiftc -O -swift-version 5 $core Tests/Logic/main.swift -o "$folder/logic" && "$folder/logic" &
 swiftc -O -swift-version 5 $core Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o "$folder/page" && "$folder/page" &
 swiftc -O -swift-version 5 App/PictureFilter.swift Tests/Filters/main.swift -o "$folder/filters" && "$folder/filters" &
-wait
+
+# Fail if any of them failed.
+result=0
+for test in $(jobs -p); do
+  wait "$test" || result=1
+done
+exit $result
