@@ -34,16 +34,11 @@ final class PictureEntity {
 
     /// Hides the parts of the picture that a hand is in front of. Nil shows it all.
     func applyMask(_ mask: MaskPicture?) {
-        guard mask != shownMask else { return }
-        shownMask = mask
-
-        guard let image = mask?.image else {
-            if maskTexture != nil {
-                maskTexture = nil
-                updateMaterial()
-            }
-            return
-        }
+        // RealityKit keeps using a mask after it's taken off the material. So
+        // the last mask stays, with every part of the picture showing.
+        let newMask = mask ?? shownMask?.showingEverything
+        guard newMask != shownMask, let image = newMask?.image else { return }
+        shownMask = newMask
 
         let newMaskSize = CGSize(width: image.width, height: image.height)
         let options = TextureResource.CreateOptions(semantic: .raw, mipmapsMode: .none)
@@ -70,6 +65,12 @@ final class PictureEntity {
 }
 
 private extension MaskPicture {
+    var showingEverything: MaskPicture {
+        var result = self
+        result.pixels = [UInt8](repeating: 255, count: pixels.count)
+        return result
+    }
+
     /// The same value in all four channels, so it doesn't matter which one is read.
     var image: CGImage? {
         var bytes: [UInt8] = []
