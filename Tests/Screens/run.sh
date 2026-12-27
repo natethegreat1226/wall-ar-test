@@ -20,8 +20,7 @@ xcrun simctl install "$phone" build-screens/Build/Products/Debug-iphonesimulator
 for screen in wall paper "wall adjust" style developer recorded; do
   xcrun simctl launch --terminate-running-process "$phone" com.traceoverlay.screens $screen > /dev/null
   sleep 4
-  xcrun simctl io "$phone" screenshot screen.png > /dev/null 2>&1
-  sips -s format jpeg -s formatOptions 60 --resampleHeight 1100 screen.png --out screen.jpg > /dev/null
+  xcrun simctl io "$phone" screenshot --type=jpeg screen.jpg > /dev/null 2>&1
   echo "SCREEN $screen"
   base64 -b 3000 -i screen.jpg | sed 's/^/PICTURE /'
 done
