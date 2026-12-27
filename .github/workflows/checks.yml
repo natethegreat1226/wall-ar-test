@@ -36,7 +36,7 @@ jobs:
 
   screens:
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - run: ./make-project.sh

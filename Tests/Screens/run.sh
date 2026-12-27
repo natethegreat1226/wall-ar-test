@@ -5,16 +5,19 @@ set -e
 cd "$(dirname "$0")/../.."
 
 phone=$(xcrun simctl list devices available | grep -m1 -E "iPhone 1[67] \(" | grep -oE "[0-9A-F-]{36}")
+echo "phone $phone"
 xcrun simctl boot "$phone" || true
 
 xcodebuild build -project WallARTest.xcodeproj -scheme Screens -destination "id=$phone" \
   -derivedDataPath build-screens CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 \
   || { grep -E "error:" screens.log | sort -u; exit 1; }
 
-xcrun simctl bootstatus "$phone" > /dev/null
+echo "built at $(date)"
+xcrun simctl bootstatus "$phone" | tail -1
+echo "started at $(date)"
 xcrun simctl install "$phone" build-screens/Build/Products/Debug-iphonesimulator/Screens.app
 
-for screen in wall paper "wall adjust" style developer; do
+for screen in wall paper "wall adjust" style developer recorded; do
   xcrun simctl launch --terminate-running-process "$phone" com.traceoverlay.screens $screen > /dev/null
   sleep 4
   xcrun simctl io "$phone" screenshot screen.png > /dev/null 2>&1

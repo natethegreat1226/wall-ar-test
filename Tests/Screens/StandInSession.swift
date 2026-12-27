@@ -37,6 +37,9 @@ final class PictureSession: ObservableObject {
     @Published var details = DeveloperDetails()
     @Published var hasSavedWall = true
     @Published var notice: String?
+    @Published var tip: String?
+    @Published var isRecording = false
+    @Published var finishedVideo: URL?
     @Published var mode = Mode.paper
     @Published var layout = PictureLayout()
     @Published var opacity: Float = 0.7
@@ -62,6 +65,10 @@ final class PictureSession: ObservableObject {
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("recorded") {
+            tip = "It's dark here. Turn on a lamp or the light at the right."
+            finishedVideo = URL(fileURLWithPath: "/tmp/video.mp4")
+        }
         if arguments.contains("wall") {
             mode = .wall
             return
@@ -106,6 +113,8 @@ final class PictureSession: ObservableObject {
     func openSavedWall() {}
     func cancelOpening() {}
     func flag() {}
+    func toggleRecording() { isRecording.toggle() }
+    func stopRecording() { isRecording = false }
     func reportText() -> String { "" }
     func saveData() -> URL? { nil }
 

@@ -10,7 +10,12 @@ struct SideButtons: View {
             button("Blink picture", isOn: $session.isBlinking, on: "circle.righthalf.filled", off: "circle.lefthalf.filled")
             button("Lock picture", isOn: $session.isLocked, on: "lock.fill", off: "lock.open.fill")
             button("Light", isOn: $session.lightIsOn, on: "bolt.fill", off: "bolt.slash.fill")
+            button("Record time-lapse", isOn: isRecording, on: "stop.circle.fill", off: "record.circle")
         }
+    }
+
+    private var isRecording: Binding<Bool> {
+        Binding(get: { session.isRecording }, set: { _ in session.toggleRecording() })
     }
 
     private func button(_ name: String, isOn: Binding<Bool>, on: String, off: String) -> some View {

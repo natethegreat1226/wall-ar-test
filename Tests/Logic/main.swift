@@ -99,4 +99,14 @@ check(maskValue(PictureLayout(right: 0.05), x: 0.7, y: 0.5) == 0, "mask: follows
 check(maskValue(PictureLayout(rotation: .pi / 2), x: 0.5, y: 0.95) == 0, "mask: follows a turned picture")
 check(maskValue(PictureLayout(rotation: .pi / 2), x: 0.95, y: 0.5) == 255, "mask: a turned picture shows elsewhere")
 
+// The coach.
+var coach = Coach()
+coach.update(.init(isOnPaper: true, light: 60, angle: 30, distance: 0.4))
+check(coach.tip == nil, "coach: waits before it speaks")
+coach.update(.init(isOnPaper: true, light: 60, angle: 30, distance: 0.4))
+check(coach.tip?.contains("dark") == true, "coach: says that it's dark")
+check(Coach.tip(for: .init(isOnPaper: true, light: 900, angle: 35, distance: 0.4)) == nil, "coach: silent when all is well")
+check(Coach.tip(for: .init(isOnPaper: true, light: nil, angle: 75, distance: 0.4)) != nil, "coach: sees a flat view")
+check(Coach.tip(for: .init(isOnPaper: false, light: 900, angle: 20, distance: 3)) == nil, "coach: a far wall is fine")
+
 exit(failures == 0 ? 0 : 1)

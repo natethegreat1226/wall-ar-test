@@ -42,6 +42,11 @@ final class PictureSession: ObservableObject {
     @Published private(set) var hasSavedWall = SavedWall.exists
     /// A short message about something that just happened.
     @Published private(set) var notice: String?
+    /// Advice while something makes the picture less steady.
+    @Published private(set) var tip: String?
+    @Published private(set) var isRecording = false
+    /// The latest time-lapse, ready to be shared.
+    @Published var finishedVideo: URL?
 
     // What the person can change.
     @Published var mode = Mode.wall {
@@ -105,6 +110,10 @@ final class PictureSession: ObservableObject {
     /// Set while ARKit looks for a saved wall. Frames up to `after` are from before.
     private var wallToOpen: (wall: SavedWall, after: TimeInterval)?
     private var noticeTask: Task<Void, Never>?
+
+    private var coach = Coach()
+    private var timeLapse: TimeLapse?
+    private var lastRecordedPicture: TimeInterval = 0
 
     private var report = TestReport()
     private var roomMap = RoomMap()
@@ -599,6 +608,51 @@ final class PictureSession: ObservableObject {
         log("saved wall found again")
     }
 
+    // MARK: - Time-lapse
+
+    func toggleRecording() {
+        isRecording ? stopRecording() : startRecording()
+    }
+
+    private func startRecording() {
+        timeLapse = TimeLapse()
+        lastRecordedPicture = 0
+        finishedVideo = nil
+        isRecording = true
+        show(notice: "Recording a time-lapse. 1 minute of drawing becomes 2 seconds.")
+        log("time-lapse started")
+    }
+
+    /// Also called when the app goes to the background, because iOS stops
+    /// video recording there.
+    func stopRecording() {
+        guard isRecording, let recording = timeLapse else { return }
+        isRecording = false
+        timeLapse = nil
+
+        let backgroundTime = UIApplication.shared.beginBackgroundTask()
+        Task {
+            finishedVideo = await recording.finish()
+            if finishedVideo == nil {
+                show(notice: "The time-lapse couldn't be saved.")
+            }
+            log("time-lapse \(finishedVideo == nil ? "failed" : "finished")")
+            UIApplication.shared.endBackgroundTask(backgroundTime)
+        }
+    }
+
+    private func record(_ frame: ARFrame) {
+        guard let timeLapse, frame.timestamp >= lastRecordedPicture + TimeLapse.interval else { return }
+        lastRecordedPicture = frame.timestamp
+        let picture = frame.capturedImage
+        Task {
+            let works = await timeLapse.add(picture)
+            if !works, timeLapse === self.timeLapse {
+                stopRecording()
+            }
+        }
+    }
+
     // MARK: - Measuring drift
 
     /// Remembers a real detail under the crosshair and puts a green dot on it.
@@ -665,6 +719,7 @@ final class PictureSession: ObservableObject {
             }
             if let frame = arView.session.currentFrame {
                 startLook(frame)
+                record(frame)
                 if isOpeningWall {
                     finishOpeningWall(frame)
                 }
@@ -695,9 +750,29 @@ final class PictureSession: ObservableObject {
             log("tracking: \(newStatus)")
         }
 
+        updateTip()
+
         let newTarget = findSurface()?.quality ?? .nothing
         if newTarget != target {
             target = newTarget
+        }
+    }
+
+    private func updateTip() {
+        if isPlaced, let frame = arView.session.currentFrame, let pose = board.pose(in: frame) {
+            let cameraPosition = frame.camera.transform.position
+            coach.update(Coach.Situation(
+                isOnPaper: mode == .paper,
+                light: frame.lightEstimate.map { Float($0.ambientIntensity) },
+                angle: pose.viewingAngle(from: cameraPosition),
+                distance: length(cameraPosition - pose.center),
+                isHot: lookInterval > 0.1
+            ))
+        } else {
+            coach.reset()
+        }
+        if coach.tip != tip {
+            tip = coach.tip
         }
     }
 

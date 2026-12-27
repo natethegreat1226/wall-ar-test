@@ -11,6 +11,7 @@ struct ContentView: View {
     @StateObject private var session = PictureSession()
     @State private var chosenPhoto: PhotosPickerItem?
     @State private var openPanel: Panel?
+    @Environment(\.scenePhase) private var scenePhase
 
     /// The screen tests open a panel right away.
     init(openPanel: Panel? = nil) {
@@ -42,6 +43,9 @@ struct ContentView: View {
         .onChange(of: chosenPhoto) { _, photo in
             Task { await load(photo) }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { session.stopRecording() }
+        }
         .onChange(of: openPanel, initial: true) { _, panel in
             session.showsDeveloperMarks = panel == .developer
         }
@@ -71,6 +75,9 @@ struct ContentView: View {
         }
         if session.trackingStatus == "Too few details" {
             return "The wall is too plain. Put up a few strips of tape or make some pencil marks."
+        }
+        if let tip = session.tip {
+            return tip
         }
         if let drift = session.lastDrift {
             return String(format: "%.1f cm away from the green dot. Realign moves the picture back.", drift * 100)
@@ -134,6 +141,15 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
+
+            if let video = session.finishedVideo {
+                HStack {
+                    ShareLink("Save or share the time-lapse", item: video)
+                    Button("Close") { session.finishedVideo = nil }
+                }
+                .buttonStyle(.bordered)
+                .font(.subheadline)
+            }
 
             switch openPanel {
             case .style: StylePanel(session: session)

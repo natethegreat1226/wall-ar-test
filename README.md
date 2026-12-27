@@ -45,12 +45,30 @@ The app stops opening after 7 days. Repeat step 5 to renew it.
 The picture stays put when a hand covers part of the page, and it follows when
 the paper is moved.
 
+A pad of paper works too: the app uses the top sheet, not the foot of the pad.
+
+## While you trace
+
+The buttons at the right hide the picture, make it blink, lock it, switch the
+light on, and record a time-lapse. Locked means that your fingers and the
+panels can't move the picture by accident.
+
+- **Fingers** drag, pinch and turn the picture.
+- **Style** turns a photo into lines, grey or a few tones, and can remove the
+  background.
+- **Adjust** has the size, the opacity, steps of 1 mm, and the hand mask, which
+  shows your hand in front of the picture. **Ours** also knows pens, **Apple**
+  only knows people.
+- **Save wall** and **Open wall** (in **Adjust**) let you go on with a mural on
+  another day. Stand where you stood when you saved it.
+
 ## Measure drift
 
 1. Aim the crosshair at a small real detail, such as the corner of a light
    switch or a cross drawn on the paper, and tap **Mark spot**.
 2. Move around and look away. Aim at the real detail again, not at the green
    dot, and tap **Check drift**. Do this about five times.
+3. If the picture is off, aim at the real detail and tap **Realign**.
 
 ## Developer view
 
@@ -68,20 +86,33 @@ To film a test, use the iPhone's own screen recording.
 
 | File | What it does |
 | --- | --- |
-| `App/ContentView.swift` | The screen: buttons, sliders and instructions |
-| `App/DeveloperView.swift` | The developer view: map, numbers and graph |
-| `App/PictureSession.swift` | Runs ARKit and holds the picture in place |
-| `App/PageTracker.swift` | Finds, measures and follows the paper |
-| `App/EdgeFinder.swift` | Finds the paper's edges in a camera picture |
-| `App/PageSolver.swift` | Fits a page to the edges that were found |
-| `App/PageDetector.swift` | First rough search, with Apple's Vision library |
-| `App/PageWorker.swift` | Runs the page finding in the background |
-| `App/Page.swift`, `CameraView.swift`, `PictureGeometry.swift` | The maths |
-| `App/TestReport.swift` | Turns a test into text or a data file |
-| `Tests/Logic` | Checks the maths and the report without an iPhone |
-| `Tests/Page` | Checks the page tracking in a make-believe room |
-| `Tests/Clip` | Measures the page tracking on a real recording |
-| `project.yml` | App settings. XcodeGen makes the Xcode project from it |
-| `.github/workflows/build.yml` | Builds the app on a Mac at GitHub |
+| `ContentView`, `Panels`, `DeveloperView` | The screen: buttons, panels, map and numbers |
+| `PictureSession` | Runs ARKit and brings all parts together |
+| `SurfaceFinder`, `SceneBoard`, `SavedWall` | Find the wall, hold the picture on it, save it |
+| `PictureEntity`, `PictureLayout`, `TouchHandler` | Draw the picture, its place and size, fingers |
+| `PictureFilter`, `PicturePreparer`, `TestPicture` | Styles, and loading pictures |
+| `PageWorker` | Runs the page and hand finding in the background |
+| `PageDetector` | First rough search for the page, with Apple's Vision library |
+| `PageTracker` | Measures and follows the page |
+| `EdgeFinder`, `PageSolver` | Find the paper's edges, and fit a page to them |
+| `HandMask` | Finds hands and pens in front of the page |
+| `Page`, `CameraView`, `PictureGeometry`, `Transforms` | The maths |
+| `Coach` | Tips when it's too dark or the angle is too flat |
+| `TimeLapse` | Records the time-lapse video |
+| `TestReport`, `RoomMap`, `EdgeMarks` | Developer view: report, map, dots on the edges |
 
-A push to `main` that changes the app starts a build.
+These files are in `App`. `project.yml` has the app's settings, and XcodeGen
+makes the Xcode project from it.
+
+## The tests
+
+| Folder | What it checks | Where it runs |
+| --- | --- | --- |
+| `Tests/Logic`, `Tests/Page`, `Tests/Filters` | The maths, following a page in a make-believe room, the styles | `Tests/run-linux.sh` |
+| `Tests/Mac` | Page finding with Vision, drawing, video | A Mac |
+| `Tests/Screens` | Takes pictures of the screens in the iPhone simulator | A Mac |
+| `Tests/Clip`, `Tests/Mask` | Page and hand finding on a real recording | By hand |
+
+None of them can test ARKit itself. That needs a real iPhone.
+
+A push to `main` that changes the app starts the build and the checks at GitHub.
