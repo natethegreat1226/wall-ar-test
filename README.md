@@ -138,4 +138,5 @@ makes the Xcode project from it.
 
 None of them can test ARKit itself. That needs a real iPhone.
 
-A push to `main` that changes the app starts the build and the checks at GitHub.
+A push to `main` that changes the app starts the build and the Linux tests at
+GitHub. The Mac tests are started by hand: **Actions > Checks > Run workflow**.

@@ -1,4 +1,6 @@
-# Checks what can be checked without an iPhone, on a Mac at GitHub.
+# Checks what can be checked without an iPhone. The Linux tests run on every
+# change. The Mac tests only run when started by hand (Actions > Checks > Run
+# workflow), because a private repository has few free Mac minutes a month.
 name: Checks
 
 on:
@@ -20,6 +22,7 @@ jobs:
       - run: Tests/run-linux.sh
 
   pages:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
@@ -27,24 +30,17 @@ jobs:
       - run: Tests/Mac/run.sh pages
 
   # The Intel Macs at GitHub have no graphics chip that RealityKit can use.
-  # The others are often busy, so two kinds are tried.
   drawing:
-    strategy:
-      fail-fast: false
-      matrix:
-        mac: [macos-15, macos-26]
-    runs-on: ${{ matrix.mac }}
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       - run: Tests/Mac/run.sh drawing
 
   screens:
-    strategy:
-      fail-fast: false
-      matrix:
-        mac: [macos-15, macos-26-intel]
-    runs-on: ${{ matrix.mac }}
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
