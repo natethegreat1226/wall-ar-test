@@ -1,0 +1,117 @@
+import Foundation
+
+/// A sheet of paper in the room.
+struct Page {
+    var pose: PicturePose
+    /// In metres.
+    var width: Float
+    var height: Float
+
+    /// Top left, top right, bottom right, bottom left.
+    var corners: [Vector] {
+        let toRight = pose.right * (width / 2)
+        let toTop = pose.up * (height / 2)
+        return [
+            pose.center - toRight + toTop,
+            pose.center + toRight + toTop,
+            pose.center + toRight - toTop,
+            pose.center - toRight - toTop,
+        ]
+    }
+
+    /// The largest distance any corner moved between two versions of a page.
+    func largestCornerDistance(to other: Page) -> Float {
+        zip(corners, other.corners).map { length($0 - $1) }.max() ?? 0
+    }
+
+    /// "Letter", "A4" and so on, if the size is close enough to one.
+    var standardSize: StandardSize? {
+        StandardSize.all.first { $0.matches(width: width, height: height) }
+    }
+
+    struct StandardSize {
+        var name: String
+        var short: Float
+        var long: Float
+
+        static let all = [
+            StandardSize(name: "Letter", short: 0.2159, long: 0.2794),
+            StandardSize(name: "A4", short: 0.210, long: 0.297),
+            StandardSize(name: "A5", short: 0.148, long: 0.210),
+            StandardSize(name: "A3", short: 0.297, long: 0.420),
+            StandardSize(name: "Legal", short: 0.2159, long: 0.3556),
+            StandardSize(name: "Tabloid", short: 0.2794, long: 0.4318),
+        ]
+
+        func matches(width: Float, height: Float) -> Bool {
+            let tolerance: Float = 0.012
+            return abs(min(width, height) / short - 1) < tolerance
+                && abs(max(width, height) / long - 1) < tolerance
+        }
+    }
+}
+
+extension Page {
+    /// Makes a page from four corners seen in a camera picture, by laying them
+    /// on a flat surface. The corners must go around the page in order.
+    ///
+    /// Returns nil when the corners can't be a sheet of paper.
+    init?(cornerPixels: [Pixel], camera: CameraView, surface: PicturePose) {
+        guard cornerPixels.count == 4 else { return nil }
+
+        var corners: [Vector] = []
+        for pixel in cornerPixels {
+            let direction = camera.direction(through: pixel)
+            guard let spot = surface.spot(alongRayFrom: camera.position, direction: direction) else {
+                return nil
+            }
+            corners.append(surface.center + surface.right * spot.right + surface.up * spot.up)
+        }
+
+        // Make the order clockwise as seen by the viewer.
+        let turn = cross(corners[1] - corners[0], corners[2] - corners[1])
+        if dot(turn, surface.normal) > 0 {
+            corners.reverse()
+        }
+
+        // The top is the side that lies furthest in the surface's "up" direction.
+        let middle = corners.reduce(Vector.zero, +) / 4
+        let top = (0..<4).max { first, second in
+            func height(_ side: Int) -> Float {
+                dot((corners[side] + corners[(side + 1) % 4]) / 2 - middle, surface.up)
+                    / max(0.001, length((corners[side] + corners[(side + 1) % 4]) / 2 - middle))
+            }
+            return height(first) < height(second)
+        }!
+        corners = (0..<4).map { corners[($0 + top) % 4] }
+
+        let topSide = corners[1] - corners[0]
+        let bottomSide = corners[2] - corners[3]
+        let leftSide = corners[0] - corners[3]
+        let rightSide = corners[1] - corners[2]
+        guard Self.areSimilar(topSide, bottomSide), Self.areSimilar(leftSide, rightSide) else {
+            return nil
+        }
+
+        let up = normalized(leftSide + rightSide)
+        self.init(
+            pose: PicturePose(
+                center: middle,
+                right: cross(up, surface.normal),
+                up: up,
+                normal: surface.normal
+            ),
+            width: (length(topSide) + length(bottomSide)) / 2,
+            height: (length(leftSide) + length(rightSide)) / 2
+        )
+        let possibleSizes: ClosedRange<Float> = 0.05...1.5
+        guard possibleSizes.contains(width), possibleSizes.contains(height) else { return nil }
+    }
+
+    /// Opposite sides of a sheet have about the same length.
+    private static func areSimilar(_ a: Vector, _ b: Vector) -> Bool {
+        let shorter = min(length(a), length(b))
+        let longer = max(length(a), length(b))
+        return shorter > 0.75 * longer
+    }
+}

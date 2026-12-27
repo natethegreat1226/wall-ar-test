@@ -4,7 +4,7 @@ import Foundation
 /// into the project chat. Distances come in as metres and are written as cm.
 struct TestReport {
     /// What the app saw at one moment. One is kept for every second.
-    struct Sample {
+    struct Sample: Codable {
         var time: TimeInterval
         var tracking: String
         var surface: String
@@ -14,9 +14,24 @@ struct TestReport {
         var angle: Float?
         /// How far ARKit has moved the picture since it was placed.
         var correction: Float?
+        /// Only in paper mode, once the page is found.
+        var page: PageSample?
     }
 
-    struct Event {
+    /// How well the page was followed at one moment.
+    struct PageSample: Codable {
+        var status: String
+        /// The share of the page's edges that was visible, from 0 to 1.
+        var edgesVisible: Float
+        /// The last correction, in metres.
+        var shift: Float
+        /// The distance between the page's sides and the edges, in pixels.
+        var mismatch: Float
+        /// The time one look took.
+        var milliseconds: Double
+    }
+
+    struct Event: Codable {
         var time: TimeInterval
         var text: String
     }
@@ -44,20 +59,55 @@ struct TestReport {
 
     func text(device: String, picture: String) -> String {
         var lines = [
-            "WALL AR TEST REPORT, version 1",
+            "WALL AR TEST REPORT, version 2",
             "device: \(device)",
             "picture: \(picture)",
             "length: \(Int(samples.last?.time ?? 0)) s",
             "tracking: \(trackingSummary)",
             "drift checks: \(driftSummary)",
             "biggest correction by ARKit: \(largestCorrection)",
+            "page: \(pageSummary)",
             "",
             "EVENTS (seconds from the start)",
         ]
         lines += events.map { "\(seconds($0.time)) \($0.text)" }
-        lines += ["", "TIMELINE: sec, tracking, aimed at, points, distance cm, angle, correction cm"]
+        lines += [
+            "",
+            "TIMELINE: sec, tracking, aimed at, points, distance cm, angle, correction cm"
+                + " | page, edges seen, shift mm, off px, ms",
+        ]
         lines += recentSamples.map(timelineLine)
         return lines.joined(separator: "\n")
+    }
+
+    /// How much the picture was corrected, in millimetres, one value a second.
+    func recentMovement(seconds: Int) -> [Float] {
+        samples.suffix(seconds).map { (($0.page?.shift ?? $0.correction) ?? 0) * 1000 }
+    }
+
+    /// Everything that was recorded, as a JSON file.
+    func data(device: String, picture: String, roomPoints: [Vector], phonePath: [Vector]) -> Data? {
+        struct File: Encodable {
+            var version = 2
+            var device: String
+            var picture: String
+            var samples: [Sample]
+            var events: [Event]
+            var driftChecks: [Float]
+            /// Places in metres. The second number is the height.
+            var roomPoints: [[Float]]
+            var phonePath: [[Float]]
+        }
+        let file = File(
+            device: device,
+            picture: picture,
+            samples: samples,
+            events: events,
+            driftChecks: driftChecks,
+            roomPoints: roomPoints.map { [$0.x, $0.y, $0.z] },
+            phonePath: phonePath.map { [$0.x, $0.y, $0.z] }
+        )
+        return try? JSONEncoder().encode(file)
     }
 
     // MARK: - Summary lines
@@ -84,6 +134,18 @@ struct TestReport {
         return "\(centimetres(largest)) cm"
     }
 
+    private var pageSummary: String {
+        let pages = samples.compactMap(\.page)
+        guard !pages.isEmpty else { return "not used" }
+
+        let holding = pages.filter { $0.status == PageTracker.Status.holding.rawValue }.count
+        let shifts = pages.map(\.shift).sorted()
+        let times = pages.map(\.milliseconds).sorted()
+        return "covered \(100 * holding / pages.count)% of the time, "
+            + String(format: "typical shift %.1f mm, most %.1f mm, typical look %.0f ms",
+                     shifts[shifts.count / 2] * 1000, shifts.last! * 1000, times[times.count / 2])
+    }
+
     private var recentSamples: ArraySlice<Sample> {
         guard let last = samples.last else { return [] }
         return samples.drop { $0.time < last.time - timelineLength }
@@ -99,7 +161,11 @@ struct TestReport {
             sample.angle.map { String(format: "%.0f", $0) } ?? "-",
             sample.correction.map(centimetres) ?? "-",
         ]
-        return columns.joined(separator: ", ")
+        let page = sample.page.map {
+            String(format: " | %@, %.0f%%, %.1f, %.1f, %.0f",
+                   $0.status, $0.edgesVisible * 100, $0.shift * 1000, $0.mismatch, $0.milliseconds)
+        }
+        return columns.joined(separator: ", ") + (page ?? "")
     }
 
     private func seconds(_ time: TimeInterval) -> String {

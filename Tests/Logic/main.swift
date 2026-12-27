@@ -1,6 +1,6 @@
 // Checks the parts that don't need an iPhone: the placing maths and the report.
 // Run from the repository folder:
-//   swiftc App/PictureGeometry.swift App/TestReport.swift Tests/Logic/main.swift -o /tmp/logic && /tmp/logic
+//   swiftc App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageTracker,TestReport}.swift Tests/Logic/main.swift -o /tmp/logic && /tmp/logic
 
 import Foundation
 
@@ -68,5 +68,13 @@ check(text.contains("Good 75%, Starting 25%"), "report: tracking summary")
 check(text.contains("worst 3.4 cm"), "report: worst drift")
 check(text.contains("199, Good, measured, 120, 125, 30, 0.4"), "report: timeline line")
 check(!text.contains("\n100, Good"), "report: old seconds are left out")
+
+report.add(.init(time: 200, tracking: "Good", surface: "measured", featurePoints: 90, distance: 0.4, angle: 45, correction: 0.001,
+                 page: .init(status: "holding", edgesVisible: 0.4, shift: 0.0012, mismatch: 0.8, milliseconds: 12)))
+let pageText = report.text(device: "d", picture: "p")
+check(pageText.contains("| holding, 40%, 1.2, 0.8, 12"), "report: page numbers in the timeline")
+check(pageText.contains("covered 100% of the time"), "report: page summary")
+check(abs(report.recentMovement(seconds: 30).last! - 1.2) < 0.01, "report: graph uses the page")
+check(report.data(device: "d", picture: "p", roomPoints: [viewer], phonePath: [viewer]) != nil, "report: data file")
 
 exit(failures == 0 ? 0 : 1)
