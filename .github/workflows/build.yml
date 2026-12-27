@@ -1,0 +1,56 @@
+# Builds the iPhone app on a Mac at GitHub and puts the file under "Releases".
+# The app is not signed. Sideloadly signs it when it is installed.
+name: Build iPhone app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["App/**", "project.yml", ".github/workflows/build.yml"]
+
+permissions:
+  contents: write # Needed to add a release.
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Create the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project WallARTest.xcodeproj \
+            -scheme WallARTest \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee build.log | grep -E "error:|warning:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Pack the app into an IPA file
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/WallARTest.app Payload/
+          zip -qry WallARTest.ipa Payload
+
+      - name: Publish the file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" WallARTest.ipa \
+            --title "Build ${{ github.run_number }}" \
+            --notes "Install WallARTest.ipa with Sideloadly. See README.md." \
+            --target "${{ github.sha }}"
