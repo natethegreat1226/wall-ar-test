@@ -20,7 +20,7 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
-        CFBundleDisplayName: Wall AR Test
+        CFBundleDisplayName: AR Vision
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: The camera shows your picture on the paper or the wall.

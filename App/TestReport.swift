@@ -74,7 +74,7 @@ struct TestReport {
 
     func text(device: String, picture: String) -> String {
         var lines = [
-            "WALL AR TEST REPORT, version 5",
+            "AR VISION TEST REPORT, version 5",
             "device: \(device)",
             "picture: \(picture)",
             "length: \(Int(samples.last?.time ?? 0)) s",

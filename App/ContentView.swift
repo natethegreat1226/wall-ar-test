@@ -70,7 +70,7 @@ struct ContentView: View {
 
     private var instruction: String {
         if session.cameraIsBlocked {
-            return "Allow the camera in Settings, under Wall AR Test."
+            return "Allow the camera in Settings, under AR Vision."
         }
         if session.isOpeningWall {
             return "Looking for your saved wall. Stand where you stood before and move the phone slowly."

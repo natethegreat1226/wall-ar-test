@@ -1,4 +1,4 @@
-# Wall AR Test
+# AR Vision
 
 An iPhone app that holds a picture in place so you can trace it, on a wall or
 on a sheet of paper. It uses ARKit, the AR system built into the iPhone, to
@@ -24,7 +24,7 @@ your main one, because its password goes into a program that Apple didn't make.
    Apple account, and tap **Trust**.
 7. Open Settings > Privacy & Security > Developer Mode, turn it on, and let the
    iPhone restart. This switch only appears after step 5.
-8. Open **Wall AR Test** and allow the camera.
+8. Open **AR Vision** and allow the camera.
 
 The app stops opening after 7 days. Repeat step 5 to renew it.
 
