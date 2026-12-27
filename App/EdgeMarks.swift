@@ -19,7 +19,9 @@ final class EdgeMarks {
         let mesh = MeshResource.generateSphere(radius: 0.0012)
         for _ in 0..<4 {
             let side = places.map { _ in ModelEntity(mesh: mesh, materials: [outside]) }
-            side.forEach(entity.addChild)
+            for dot in side {
+                entity.addChild(dot)
+            }
             dots.append(side)
         }
         entity.isEnabled = false

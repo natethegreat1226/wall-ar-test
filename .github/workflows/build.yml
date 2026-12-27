@@ -11,10 +11,6 @@ on:
 permissions:
   contents: write # Needed to add a release.
 
-concurrency:
-  group: build
-  cancel-in-progress: true
-
 jobs:
   build:
     # The Intel Macs at GitHub are less busy than the newer ones.
