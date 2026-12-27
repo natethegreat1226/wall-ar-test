@@ -17,7 +17,7 @@ struct DeveloperDetails {
     var pictureState = "not placed"
 }
 
-/// The panel with the room map, the numbers, the graph and the test tools.
+/// The panel with the numbers or the room map, the graph and the test tools.
 ///
 /// It looks different on purpose: everything in it is orange and has a frame,
 /// so its buttons aren't mistaken for the ones that are for drawing.
@@ -25,6 +25,7 @@ struct DeveloperView: View {
     @ObservedObject var session: PictureSession
     @State private var savedFile: SavedFile?
     @State private var reportWasCopied = false
+    @State private var showsMap = false
 
     private struct SavedFile: Identifiable {
         let url: URL
@@ -32,21 +33,31 @@ struct DeveloperView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("DEVELOPER", systemImage: "wrench.and.screwdriver.fill")
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .foregroundStyle(.orange)
-            HStack(alignment: .top, spacing: 10) {
-                RoomMapView(details: session.details)
-                    .frame(width: 130, height: 130)
-                    .background(.black, in: RoundedRectangle(cornerRadius: 8))
-                Text(numbers)
-                    .font(.system(size: 11, design: .monospaced))
-                    .lineLimit(nil) // The buttons around it are limited to one line.
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        // It must stay low enough to leave the crosshair free.
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("DEVELOPER", systemImage: "wrench.and.screwdriver.fill")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.orange)
+                Spacer()
+                Picker("Show", selection: $showsMap) {
+                    Text("Numbers").tag(false)
+                    Text("Map").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 160)
             }
+            Group {
+                if showsMap {
+                    RoomMapView(details: session.details)
+                        .background(.black, in: RoundedRectangle(cornerRadius: 8))
+                } else {
+                    numberColumns
+                }
+            }
+            .frame(height: 96)
             MovementGraph(values: session.details.graph, label: graphLabel)
-                .frame(height: 40)
+                .frame(height: 30)
             HStack {
                 Button("Flag it", systemImage: "flag") { session.flag() }
                 clipButton
@@ -55,7 +66,7 @@ struct DeveloperView: View {
             driftTest
         }
         .buttonStyle(ToolButtonStyle())
-        .padding(10)
+        .padding(8)
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.orange.opacity(0.7), lineWidth: 1))
         .sheet(item: $savedFile) { ShareSheet(url: $0.url) }
     }
@@ -98,13 +109,27 @@ struct DeveloperView: View {
         session.mode == .paper ? "page correction, mm" : "correction by ARKit, mm"
     }
 
-    private var numbers: String {
+    private var numberColumns: some View {
+        let lines = numbers
+        let half = (lines.count + 1) / 2
+        return HStack(alignment: .top, spacing: 8) {
+            ForEach([lines.prefix(half), lines.dropFirst(half)], id: \.startIndex) { column in
+                Text(column.joined(separator: "\n"))
+                    .font(.system(size: 11, design: .monospaced))
+                    .lineLimit(nil) // The buttons around it are limited to one line.
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+    }
+
+    private var numbers: [String] {
         let details = session.details
         var lines = [
             "ARKit \(session.trackingStatus)",
             "map \(details.mapQuality), \(details.points.count) points",
             "in view \(details.pointsInView), planes \(details.planes)",
-            "aimed at \(session.target.rawValue), phone \(details.temperature)",
+            "aimed at \(session.target.rawValue)",
+            "phone \(details.temperature)",
         ]
         if let distance = details.distance, let angle = details.angle {
             lines.append(String(format: "phone %.0f cm, %.0f°", distance * 100, angle))
@@ -119,7 +144,7 @@ struct DeveloperView: View {
         if session.mode == .paper {
             lines += pageNumbers
         }
-        return lines.joined(separator: "\n")
+        return lines
     }
 
     private var pageNumbers: [String] {
