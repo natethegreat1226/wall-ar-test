@@ -22,6 +22,11 @@ final class PictureSession: ObservableObject {
         case apple = "Apple"
         /// HandMask. It sees everything that differs from the page.
         case ours = "Ours"
+        /// Apple's for hands, which has the best edges, and ours for pens.
+        case both = "Both"
+
+        var usesApple: Bool { self == .apple || self == .both }
+        var usesOurs: Bool { self == .ours || self == .both }
     }
 
     // What the screen shows.
@@ -39,7 +44,11 @@ final class PictureSession: ObservableObject {
     @Published private(set) var picture = TestPicture.grid
     @Published private(set) var isPreparingPicture = false
     @Published private(set) var details = DeveloperDetails()
-    @Published private(set) var hasSavedWall = SavedWall.exists
+    /// When the saved wall was saved. Nil if there is none.
+    @Published private(set) var wallSavedAt = SavedWall.savedAt
+    @Published private(set) var isSavingWall = false
+    /// The picture lies on a table instead of hanging on a wall.
+    @Published private(set) var isOnTable = false
     /// A short message about something that just happened.
     @Published private(set) var notice: String?
     /// Advice while something makes the picture less steady.
@@ -51,8 +60,8 @@ final class PictureSession: ObservableObject {
 
     struct FinishedRecording {
         var kind: VideoRecorder.Kind
-        /// The video, and for a test clip also its data.
-        var files: [URL]
+        /// The video. In a test clip it holds the tracking data too.
+        var file: URL
     }
 
     // What the person can change.
@@ -69,7 +78,8 @@ final class PictureSession: ObservableObject {
     @Published var filter = PictureFilter() {
         didSet { if filter != oldValue { preparePicture() } }
     }
-    @Published var handMethods: [Mode: HandMethod] = [.wall: .apple, .paper: .ours] {
+    @Published var handMethods: [Mode: HandMethod] = PictureSession.canFindPeople
+        ? [.wall: .apple, .paper: .both] : [.wall: .ours, .paper: .ours] {
         didSet { changeHandMethod() }
     }
     /// Draws square fields over the photo, to copy it field by field.
@@ -99,6 +109,7 @@ final class PictureSession: ObservableObject {
     private let surfaceFinder: SurfaceFinder
     private let touches = TouchHandler()
     private let mapKeeper = MapKeeper()
+    private let handOverlay = HandOverlay()
 
     private let pageWorker = PageWorker()
     private var workerIsBusy = false
@@ -144,9 +155,9 @@ final class PictureSession: ObservableObject {
     var handMethod: HandMethod { handMethods[mode] ?? .off }
 
     /// Older iPhones can't do Apple's people detection.
-    static let availableHandMethods = HandMethod.allCases.filter {
-        $0 != .apple || ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentation)
-    }
+    private static let canFindPeople =
+        ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentation)
+    static let availableHandMethods = HandMethod.allCases.filter { !$0.usesApple || canFindPeople }
 
     // MARK: - Starting and stopping
 
@@ -157,6 +168,7 @@ final class PictureSession: ObservableObject {
         touches.onZoom = { [weak self] in self?.zoomPicture(by: $0) }
         touches.onRotate = { [weak self] in self?.rotatePicture(by: $0) }
         touches.install(on: arView)
+        arView.layer.addSublayer(handOverlay.layer)
 
         arView.session.delegate = mapKeeper
         UIApplication.shared.isIdleTimerDisabled = true
@@ -186,11 +198,14 @@ final class PictureSession: ObservableObject {
         let configuration = ARWorldTrackingConfiguration()
         configuration.planeDetection = [.vertical, .horizontal]
         configuration.initialWorldMap = wallToOpen?.wall.map
+        // It's always on, also when its mask isn't used: changing it later would
+        // run the session again, and on a bare wall ARKit can lose its place then.
         // Without depth, because the picture is always behind the hand.
-        if handMethod == .apple, Self.availableHandMethods.contains(.apple) {
+        if Self.canFindPeople {
             configuration.frameSemantics.insert(.personSegmentation)
         }
         arView.session.run(configuration, options: options)
+        updateAppleMask()
 
         // ARKit switches the light off when it starts, so it's set again after that.
         if lightIsOn {
@@ -198,6 +213,14 @@ final class PictureSession: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(600))
                 updateLight()
             }
+        }
+    }
+
+    private func updateAppleMask() {
+        if handMethod.usesApple {
+            arView.renderOptions.remove(.disablePersonOcclusion)
+        } else {
+            arView.renderOptions.insert(.disablePersonOcclusion)
         }
     }
 
@@ -215,6 +238,7 @@ final class PictureSession: ObservableObject {
             guessedWall = (surface.pose, frame.camera.transform.position, Date())
         }
         didPlace()
+        isOnTable = surface.pose.normal.y > 0.8
         log("picture placed, surface \(surface.quality.rawValue), \(centimetres(layout.width)) cm wide")
     }
 
@@ -224,6 +248,20 @@ final class PictureSession: ObservableObject {
         layout.center()
         isFindingPage = true
         log("looking for the page")
+    }
+
+    /// Makes the picture as large as the page allows, straight and in its middle.
+    /// Looks for the page first if it isn't known, also from wall mode.
+    func fitToPage() {
+        if mode == .paper, look.page != nil {
+            layout.center()
+            Feedback.tap()
+            show(notice: "The picture fits the page now.")
+            log("fitted to the page")
+        } else {
+            mode = .paper
+            findPage()
+        }
     }
 
     func stopFindingPage() {
@@ -236,6 +274,7 @@ final class PictureSession: ObservableObject {
         isFindingPage = false
         updatePicture()
         updateDeveloperMarks()
+        Feedback.tap()
     }
 
     /// Gives up on finding the saved wall and begins a new map of the room.
@@ -254,6 +293,7 @@ final class PictureSession: ObservableObject {
         isFindingPage = false
         isOpeningWall = false
         isSpotMarked = false
+        isOnTable = false
         lastDrift = nil
         look = PageWorker.Output()
         pageLook = look
@@ -290,6 +330,7 @@ final class PictureSession: ObservableObject {
         board.transform = anchor.inverse * simd_float4x4(wall)
         guessedWall = nil
         restartHandMask()
+        Task { await pageWorker.resetWall() }
         log("wall measured, picture moved \(centimetres(moved, digits: 1)) cm onto it")
     }
 
@@ -331,7 +372,7 @@ final class PictureSession: ObservableObject {
     private func changeLayout() {
         lastLayoutChange = Date()
         // The watched part of a wall moves along with the picture.
-        maskIsOutdated = mode == .wall && handMethod == .ours
+        maskIsOutdated = mode == .wall && handMethod.usesOurs
         updatePicture()
     }
 
@@ -408,22 +449,39 @@ final class PictureSession: ObservableObject {
             // On paper the tracker moves the page itself. A wall has a fixed board.
             origin = mode == .paper ? anchor : anchor * board.transform
         }
+        let needsPeople = handMethod == .both || (handMethod == .apple && showsDeveloperMarks)
         let input = PageWorker.Input(
             picture: frame.capturedImage,
             camera: CameraView(frame.camera, relativeTo: origin),
             time: frame.timestamp,
             job: job,
-            findsHands: handMethod == .ours
+            findsHands: handMethod.usesOurs,
+            people: needsPeople ? frame.segmentationBuffer : nil
         )
 
+        let boardBefore = board.transform
         let number = sceneNumber
         workerIsBusy = true
         Task {
             let output = await pageWorker.look(input)
             if number == sceneNumber {
+                if let shift = output.wallShift, board.transform == boardBefore {
+                    moveBoard(by: shift)
+                }
                 await use(output)
             }
             workerIsBusy = false
+        }
+    }
+
+    /// Puts the picture back in its place on the wall.
+    private func moveBoard(by shift: Shift) {
+        let middle = PicturePose(
+            center: .zero, right: Vector(1, 0, 0), up: Vector(0, 1, 0), normal: Vector(0, 0, 1)
+        )
+        board.transform = board.transform * simd_float4x4(shift.applied(to: middle))
+        if shift.size > 0.005 {
+            log("the wall's details moved the picture back by \(centimetres(shift.size, digits: 1)) cm")
         }
     }
 
@@ -433,7 +491,7 @@ final class PictureSession: ObservableObject {
             return findSurface().map { .find(on: $0.pose) }
         case .paper where look.page != nil:
             return .follow
-        case .wall where isPlaced && handMethod == .ours:
+        case .wall where isPlaced:
             return .watchWall(watchedWall)
         default:
             return nil
@@ -471,6 +529,7 @@ final class PictureSession: ObservableObject {
             look = newLook
             publishLook()
             updateHandMask()
+            showHands()
             return
         }
 
@@ -488,6 +547,7 @@ final class PictureSession: ObservableObject {
 
         look = newLook
         publishLook()
+        showHands()
         board.transform = simd_float4x4(page.pose)
         if showsDeveloperMarks {
             board.edgeMarks.update(page: page, sides: newLook.sides)
@@ -498,6 +558,12 @@ final class PictureSession: ObservableObject {
             updateHandMask()
         }
         logChanges(from: old, to: newLook, page: page)
+    }
+
+    private func showHands() {
+        if showsDeveloperMarks {
+            handOverlay.show(apple: look.people, ours: look.covered)
+        }
     }
 
     /// Shows the look on the screen right away if something important changed.
@@ -528,13 +594,14 @@ final class PictureSession: ObservableObject {
     }
 
     private func changeHandMethod() {
-        runCamera()
+        updateAppleMask()
         restartHandMask()
         log("hand mask: \(handMethod.rawValue.lowercased())")
     }
 
     private func restartHandMask() {
         look.covered = nil
+        look.people = nil
         updateHandMask()
         Task { await pageWorker.resetHandMask() }
     }
@@ -543,7 +610,7 @@ final class PictureSession: ObservableObject {
     private static let smallestHand: Float = 0.004
 
     private func updateHandMask() {
-        guard handMethod == .ours, let covered = look.covered, look.coveredShare > Self.smallestHand else {
+        guard handMethod.usesOurs, let covered = look.covered, look.coveredShare > Self.smallestHand else {
             board.picture.applyMask(nil)
             return
         }
@@ -575,10 +642,13 @@ final class PictureSession: ObservableObject {
         let session = arView.session
         let status = session.currentFrame?.worldMappingStatus ?? .notAvailable
         guard status == .mapped || status == .extending else {
+            Feedback.problem()
             show(notice: "ARKit doesn't know the room well enough yet. Walk along the wall a little, then save.")
             return
         }
+        isSavingWall = true
         Task {
+            defer { isSavingWall = false }
             do {
                 let map = try await session.currentWorldMap()
                 guard map.anchors.contains(where: { $0.identifier == board.anchor?.identifier }) else {
@@ -596,10 +666,12 @@ final class PictureSession: ObservableObject {
                 )
                 // Writing a large map takes a moment, so it's done in the background.
                 try await Task.detached { try wall.save() }.value
-                hasSavedWall = true
-                show(notice: "Wall saved.")
+                wallSavedAt = SavedWall.savedAt
+                Feedback.success()
+                show(notice: "Wall saved. Open wall hangs this picture back in the same place, also another day.")
                 log("wall saved, map \(status.summary)")
             } catch {
+                Feedback.problem()
                 show(notice: "Couldn't save. Look around the room a little more, then try again.")
                 log("wall not saved: \(error.localizedDescription)")
             }
@@ -623,6 +695,7 @@ final class PictureSession: ObservableObject {
             runCamera(options: [.resetTracking, .removeExistingAnchors])
             log("opening the saved wall")
         } catch {
+            Feedback.problem()
             show(notice: "The saved wall couldn't be opened.")
             log("wall not opened: \(error.localizedDescription)")
         }
@@ -639,6 +712,8 @@ final class PictureSession: ObservableObject {
         wallToOpen = nil
         isOpeningWall = false
         didPlace()
+        Feedback.success()
+        show(notice: "Wall found. Your picture is back in its place.")
         log("saved wall found again")
     }
 
@@ -686,8 +761,12 @@ final class PictureSession: ObservableObject {
             if let video = await recorder.finish() {
                 log("\(name) finished")
                 clip?.report = reportText()
-                let data = clip.flatMap { try? $0.save(nextTo: video) }
-                finishedRecording = FinishedRecording(kind: kind, files: [video] + (data.map { [$0] } ?? []))
+                do {
+                    try clip?.save(into: video)
+                } catch {
+                    log("the clip has no data: \(error.localizedDescription)")
+                }
+                finishedRecording = FinishedRecording(kind: kind, file: video)
             } else {
                 show(notice: "The \(name) couldn't be saved.")
                 log("\(name) failed")
@@ -698,7 +777,7 @@ final class PictureSession: ObservableObject {
 
     /// Deletes the latest recording from the app.
     func discardRecording() {
-        for file in finishedRecording?.files ?? [] {
+        if let file = finishedRecording?.file {
             try? FileManager.default.removeItem(at: file)
         }
         finishedRecording = nil
@@ -706,7 +785,7 @@ final class PictureSession: ObservableObject {
 
     private func record(_ frame: ARFrame) {
         guard let recorder, let kind = recording, !recorderIsBusy,
-              frame.timestamp >= lastRecordedPicture + kind.interval
+              frame.timestamp >= lastRecordedPicture + kind.interval - 0.012
         else { return }
         lastRecordedPicture = frame.timestamp
 
@@ -744,7 +823,7 @@ final class PictureSession: ObservableObject {
             board: board.isPlaced ? board.transform.numbers : nil,
             page: look.page.map { [$0.width, $0.height] },
             pageStatus: mode == .paper ? look.status.rawValue : nil,
-            handShare: look.coveredShare,
+            handShare: look.handShare,
             pictureState: pictureState(in: frame)
         )
     }
@@ -816,6 +895,7 @@ final class PictureSession: ObservableObject {
             if let frame = arView.session.currentFrame {
                 startLook(frame)
                 record(frame)
+                updateHandOverlay(frame)
                 if isOpeningWall {
                     finishOpeningWall(frame)
                 }
@@ -900,7 +980,12 @@ final class PictureSession: ObservableObject {
             correction: board.correction(in: frame)
         )
         sample.temperature = ProcessInfo.processInfo.thermalState.summary
-        sample.covered = look.covered == nil ? nil : look.coveredShare
+        sample.covered = look.covered == nil && look.people == nil ? nil : look.handShare
+        if mode == .wall, isPlaced {
+            sample.wall = TestReport.WallSample(
+                matches: look.wallMatches, details: look.wallDetails, shift: look.shift
+            )
+        }
         sample.pictureState = isPlaced ? pictureState(in: frame) : nil
         if mode == .paper, look.page != nil {
             sample.page = TestReport.PageSample(
@@ -918,7 +1003,7 @@ final class PictureSession: ObservableObject {
         notice = text
         noticeTask?.cancel()
         noticeTask = Task {
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(5))
             if !Task.isCancelled { notice = nil }
         }
     }
@@ -928,6 +1013,30 @@ final class PictureSession: ObservableObject {
     private func updateDeveloperMarks() {
         arView.debugOptions = showsDeveloperMarks ? [.showFeaturePoints] : []
         board.edgeMarks.entity.isEnabled = showsDeveloperMarks && mode == .paper && isPlaced
+    }
+
+    /// Keeps the red mask on the page while the phone moves.
+    private func updateHandOverlay(_ frame: ARFrame) {
+        guard showsDeveloperMarks, isPlaced, look.people != nil || look.covered != nil,
+              let pose = board.pose(in: frame)
+        else {
+            handOverlay.place(at: nil)
+            return
+        }
+        // On paper the board's middle is the page's.
+        let watched = look.page ?? watchedWall
+        let middle = look.page == nil ? watched.pose.center : .zero
+        let onScreen = Page(
+            pose: PicturePose(
+                center: pose.center + pose.right * middle.x + pose.up * middle.y,
+                right: pose.right, up: pose.up, normal: pose.normal
+            ),
+            width: watched.width, height: watched.height
+        )
+        let camera = CameraView(frame.camera)
+        let isInFront = onScreen.corners.allSatisfy { dot($0 - camera.position, camera.forward) > 0.02 }
+        let corners = onScreen.corners.compactMap { arView.project($0) }
+        handOverlay.place(at: isInFront && corners.count == 4 ? corners : nil)
     }
 
     private func updateDetails(_ frame: ARFrame) {

@@ -48,48 +48,7 @@ struct PageTracker {
     /// From `correctSize`: the first guess of the size was wrong.
     private var sizeProposal: Proposal?
 
-    /// The corrections that the last looks asked for.
-    private var recentShifts: [Shift] = []
-
-    /// A slide over the desk in metres, and a turn in radians.
-    private struct Shift {
-        var right: Float = 0
-        var up: Float = 0
-        var turn: Float = 0
-
-        init() {}
-
-        init(from old: Page, to new: Page) {
-            let move = new.pose.center - old.pose.center
-            right = dot(move, old.pose.right)
-            up = dot(move, old.pose.up)
-            turn = -dot(new.pose.up, old.pose.right)
-        }
-
-        /// A turn counts as far as it moves the edge of a sheet, 15 cm out.
-        var squaredSize: Float { right * right + up * up + turn * turn * 0.15 * 0.15 }
-        var size: Float { squaredSize.squareRoot() }
-
-        func applied(to page: Page) -> Page {
-            var result = page
-            result.pose.center += page.pose.right * right + page.pose.up * up
-            result.pose.up = normalized(page.pose.up - page.pose.right * turn)
-            result.pose.right = cross(result.pose.up, page.pose.normal)
-            return result
-        }
-
-        static func combine(_ a: Shift, _ b: Shift, _ action: (Float, Float) -> Float) -> Shift {
-            var result = Shift()
-            result.right = action(a.right, b.right)
-            result.up = action(a.up, b.up)
-            result.turn = action(a.turn, b.turn)
-            return result
-        }
-        static func + (a: Shift, b: Shift) -> Shift { combine(a, b, +) }
-        static func - (a: Shift, b: Shift) -> Shift { combine(a, b, -) }
-        static func * (a: Shift, factor: Float) -> Shift { combine(a, a) { value, _ in value * factor } }
-        static func / (a: Shift, divisor: Float) -> Shift { a * (1 / divisor) }
-    }
+    private var steadier = Steadier()
 
     static let viewsNeeded = 4
 
@@ -101,12 +60,6 @@ struct PageTracker {
         static let smallShift: Float = 0.004
         /// A size that is off by more than this was a wrong first fit.
         static let wrongSize: Float = 0.003
-        static let smoothing: Float = 0.3
-        /// How many looks have to agree before the page moves. A look takes 0.06 s.
-        static let looksToCompare = 12
-        static let fewestLooks = 4
-        /// Corrections below this are left alone, so the picture never trembles.
-        static let tinyShift: Float = 0.0005
         static let mismatch: Float = 2.0
         /// A new place must be seen this often and for this many seconds.
         static let looksBeforeMoving = 3
@@ -145,7 +98,7 @@ struct PageTracker {
             normal: Vector(0, 0, 1)
         )
         views = []
-        recentShifts = []
+        steadier = Steadier()
         nearbyProposal = nil
         farProposal = nil
         sizeProposal = nil
@@ -207,7 +160,7 @@ struct PageTracker {
             correct(page, towards: solution.page)
             collect(view)
         } else {
-            recentShifts = []
+            steadier = Steadier()
             consider(solution.page, as: \.nearbyProposal, time: time)
         }
     }
@@ -229,27 +182,10 @@ struct PageTracker {
         return nil
     }
 
-    /// Every look is off by a millimetre or so, each time in another direction.
-    /// Moving along with that would make the picture tremble. So the page only
-    /// moves when the last looks agree on where it should go.
     private mutating func correct(_ page: Page, towards new: Page) {
-        let shift = Shift(from: page, to: new)
-        recentShifts.append(shift)
-        if recentShifts.count > Limits.looksToCompare {
-            recentShifts.removeFirst()
+        if let step = steadier.step(towards: Shift(from: page.pose, to: new.pose)) {
+            self.page?.pose = step.applied(to: page.pose)
         }
-        guard recentShifts.count >= Limits.fewestLooks else { return }
-
-        let count = Float(recentShifts.count)
-        let mean = recentShifts.reduce(Shift(), +) / count
-        let spread = (recentShifts.map { ($0 - mean).squaredSize }.reduce(0, +) / count).squareRoot()
-        let doubt = 2 * spread / count.squareRoot()
-        guard mean.size > max(Limits.tinyShift, doubt) else { return }
-
-        let step = mean * Limits.smoothing
-        self.page = step.applied(to: page)
-        // What was seen before is now that much closer.
-        recentShifts = recentShifts.map { $0 - step }
     }
 
     /// The first fit can stop at a wrong line. While all four sides are in plain
@@ -345,7 +281,7 @@ struct PageTracker {
         if proposal.count >= Limits.looksBeforeMoving,
            time - proposal.firstSeen >= Limits.timeBeforeMoving {
             page = newPage
-            recentShifts = []
+            steadier = Steadier()
             // A far proposal outlives a near one: a lifted sheet also looks as
             // if it had slid a little.
             nearbyProposal = nil
@@ -387,7 +323,7 @@ struct PageTracker {
         let solution = withStandardSize(measured) ?? measured
 
         self.page = solution.page
-        recentShifts = []
+        steadier = Steadier()
         pageAtFirstView = solution.page
         isMeasured = true
     }

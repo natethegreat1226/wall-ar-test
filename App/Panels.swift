@@ -119,6 +119,7 @@ struct StylePanel: View {
 /// Size, opacity, the hand mask, and saving a wall.
 struct AdjustPanel: View {
     @ObservedObject var session: PictureSession
+    @State private var isAskingToReplace = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -148,25 +149,63 @@ struct AdjustPanel: View {
                 .pickerStyle(.segmented)
             }
             HStack {
+                Button("Fit to page", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    session.fitToPage()
+                }
+                Button("Start over", role: .destructive) { session.startOver() }
+            }
+            .buttonStyle(.bordered)
+            .font(.subheadline)
+            HStack {
                 Button("Turn") { session.layout.quarterTurn() }
                 Button("Center") { session.layout.center() }
                 NudgeButtons(layout: $session.layout)
             }
             .buttonStyle(.bordered)
             .font(.subheadline)
-            HStack {
-                if session.mode == .wall {
-                    Button("Save wall") { session.saveWall() }
-                        .disabled(!session.isPlaced)
-                    Button("Open wall") { session.openSavedWall() }
-                        .disabled(!session.hasSavedWall)
-                }
-                Button("Start over", role: .destructive) { session.startOver() }
+            if session.mode == .wall {
+                wallButtons
             }
-            .buttonStyle(.bordered)
-            .font(.subheadline)
         }
         .disabled(session.isLocked)
+    }
+
+    /// Only one wall is kept, so a new one replaces it.
+    private var wallButtons: some View {
+        HStack {
+            Button {
+                if session.wallSavedAt == nil {
+                    session.saveWall()
+                } else {
+                    isAskingToReplace = true
+                }
+            } label: {
+                if session.isSavingWall {
+                    HStack { ProgressView(); Text("Saving") }
+                } else {
+                    Text("Save wall")
+                }
+            }
+            .disabled(!session.isPlaced || session.isSavingWall)
+
+            Button("Open wall") { session.openSavedWall() }
+                .disabled(session.wallSavedAt == nil || session.isSavingWall)
+
+            Text(session.wallSavedAt.map {
+                "Saved \($0.formatted(date: .abbreviated, time: .shortened))"
+            } ?? "None saved yet")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.bordered)
+        .font(.subheadline)
+        .confirmationDialog(
+            "Replace the saved wall?", isPresented: $isAskingToReplace, titleVisibility: .visible
+        ) {
+            Button("Replace") { session.saveWall() }
+        } message: {
+            Text("The app keeps one wall. The one you saved before will be gone.")
+        }
     }
 
     private var handMethod: Binding<PictureSession.HandMethod> {

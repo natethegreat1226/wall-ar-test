@@ -79,6 +79,7 @@ struct MaskPicture: Equatable {
 
         let cosine = Float(cos(Double(layout.rotation)))
         let sine = Float(sin(Double(layout.rotation)))
+        let soft = Self.withSoftEdges(isCovered)
 
         for row in 0..<height {
             for column in 0..<Self.width {
@@ -89,7 +90,7 @@ struct MaskPicture: Equatable {
                 let up = x * sine + y * cosine + layout.up
 
                 let covered = Self.coverage(
-                    isCovered,
+                    soft,
                     column: (right / pageWidth + 0.5) * Float(HandMask.columns) - 0.5,
                     row: (0.5 - up / pageHeight) * Float(HandMask.rows) - 0.5
                 )
@@ -98,8 +99,32 @@ struct MaskPicture: Equatable {
         }
     }
 
-    /// Mixes the four squares around a place, which makes a soft edge.
-    private static func coverage(_ isCovered: [Bool], column: Float, row: Float) -> Float {
+    /// Rounds off the stairs between the squares, and fades the picture in over
+    /// a few of them.
+    private static func withSoftEdges(_ isCovered: [Bool]) -> [Float] {
+        let (columns, rows) = (HandMask.columns, HandMask.rows)
+        var values = isCovered.map { Float($0 ? 1 : 0) }
+        guard isCovered.contains(true) else { return values }
+
+        // The average of three neighbours, twice in both directions.
+        for _ in 0..<2 {
+            for (step, isInside) in [(1, { (i: Int) in i % columns > 0 && i % columns < columns - 1 }),
+                                     (columns, { (i: Int) in i >= columns && i < columns * (rows - 1) })] {
+                let old = values
+                for i in values.indices where isInside(i) {
+                    values[i] = (old[i - step] + old[i] + old[i + step]) / 3
+                }
+            }
+        }
+        // A little outside the hand, so that no colour is left on the skin.
+        return values.map { value in
+            let share = min(1, max(0, (value - 0.05) / 0.55))
+            return share * share * (3 - 2 * share)
+        }
+    }
+
+    /// Mixes the four squares around a place.
+    private static func coverage(_ covered: [Float], column: Float, row: Float) -> Float {
         guard column > -1, row > -1,
               column < Float(HandMask.columns), row < Float(HandMask.rows) else { return 0 }
 
@@ -107,7 +132,7 @@ struct MaskPicture: Equatable {
         let top = Int(row.rounded(.down))
         func value(_ column: Int, _ row: Int) -> Float {
             guard column >= 0, row >= 0, column < HandMask.columns, row < HandMask.rows else { return 0 }
-            return isCovered[row * HandMask.columns + column] ? 1 : 0
+            return covered[row * HandMask.columns + column]
         }
         let mixX = column - Float(left)
         let mixY = row - Float(top)

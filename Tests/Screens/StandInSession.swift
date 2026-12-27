@@ -22,11 +22,12 @@ final class PictureSession: ObservableObject {
         case off = "Off"
         case apple = "Apple"
         case ours = "Ours"
+        case both = "Both"
     }
 
     struct FinishedRecording {
         var kind: VideoRecorder.Kind
-        var files: [URL]
+        var file: URL
     }
 
     @Published var trackingStatus = "Good"
@@ -40,7 +41,9 @@ final class PictureSession: ObservableObject {
     @Published var cameraIsBlocked = false
     @Published var isPreparingPicture = false
     @Published var details = DeveloperDetails()
-    @Published var hasSavedWall = true
+    @Published var wallSavedAt: Date? = Date(timeIntervalSince1970: 1_798_400_000)
+    @Published var isSavingWall = false
+    @Published var isOnTable = false
     @Published var notice: String?
     @Published var tip: String?
     @Published var recording: VideoRecorder.Kind?
@@ -51,7 +54,7 @@ final class PictureSession: ObservableObject {
     @Published var layout = PictureLayout()
     @Published var opacity: Float = 0.7
     @Published var filter = PictureFilter()
-    @Published var handMethods: [Mode: HandMethod] = [.wall: .apple, .paper: .ours]
+    @Published var handMethods: [Mode: HandMethod] = [.wall: .apple, .paper: .both]
     @Published var isLocked = false
     @Published var isHidden = false
     @Published var isBlinking = false
@@ -73,11 +76,11 @@ final class PictureSession: ObservableObject {
     init() {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("shared") {
-            finishedRecording = FinishedRecording(kind: .testClip, files: [URL(fileURLWithPath: "/tmp/video.mp4")])
+            finishedRecording = FinishedRecording(kind: .testClip, file: URL(fileURLWithPath: "/tmp/video.mp4"))
         }
         if arguments.contains("recorded") {
             tip = "It's dark here. Turn on a lamp or the light at the right."
-            finishedRecording = FinishedRecording(kind: .testClip, files: [URL(fileURLWithPath: "/tmp/video.mp4")])
+            finishedRecording = FinishedRecording(kind: .testClip, file: URL(fileURLWithPath: "/tmp/video.mp4"))
         }
         if arguments.contains("start") {
             isPlaced = false
@@ -86,6 +89,7 @@ final class PictureSession: ObservableObject {
         }
         if arguments.contains("wall") {
             mode = .wall
+            isOnTable = arguments.contains("table")
             return
         }
         filter.style = .outline
@@ -120,6 +124,7 @@ final class PictureSession: ObservableObject {
     func startOver() {}
     func placeOnWall() {}
     func findPage() {}
+    func fitToPage() {}
     func stopFindingPage() {}
     func use(_ picture: TestPicture) {}
     func markSpot() { isSpotMarked = true }

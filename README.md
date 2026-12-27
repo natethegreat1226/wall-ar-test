@@ -33,6 +33,11 @@ The app stops opening after 7 days. Repeat step 5 to renew it.
 1. Aim at the wall and step slowly to the side until it says **Wall found**.
 2. Tap **Place picture here**. At 60 cm wide, every square of the grid is 10 cm.
 
+On a nearly bare wall ARKit can lose its place, for example when a hand comes
+in. The app then holds on to details near the picture, such as a light switch or
+a few strips of tape. It has to see them from two sides first, so walk past the
+picture once after placing it.
+
 ## Paper mode
 
 1. Aim at the table and move the phone slowly to the side until it says
@@ -44,6 +49,9 @@ The app stops opening after 7 days. Repeat step 5 to renew it.
 
 The picture stays put when a hand covers part of the page, and it follows when
 the paper is moved.
+
+**Fit to page** (in **Adjust**) makes the picture as large as the page allows. In
+wall mode it switches to paper mode and looks for the page.
 
 A pad of paper works too: the app uses the top sheet, not the foot of the pad.
 
@@ -59,10 +67,12 @@ panels can't move the picture by accident.
 - **Style** turns a photo into lines, grey or a few tones, and can remove the
   background.
 - **Adjust** has the size, the opacity, steps of 1 mm, and the hand mask, which
-  shows your hand in front of the picture. **Ours** also knows pens, **Apple**
-  only knows people.
-- **Save wall** and **Open wall** (in **Adjust**) let you go on with a mural on
-  another day. Stand where you stood when you saved it.
+  shows your hand in front of the picture. **Apple** knows people and has the
+  best edges, **Ours** sees everything on the page, such as pens, and **Both**
+  uses Apple's for hands and ours for the rest.
+- **Save wall** (in **Adjust**, wall mode) keeps the picture and a map of the
+  room, to go on with a mural another day. **Open wall** hangs it back in the
+  same place: stand where you stood when you saved it. The app keeps one wall.
 
 If the picture is off, tap **Find page again** (paper) or aim and tap **Move
 picture here** (wall).
@@ -82,12 +92,13 @@ wanders, and doesn't look for the page.
 
 **Developer** shows ARKit's points in the camera view, and either live
 numbers or a 3D map of the room (drag to turn it) with a graph. In paper mode the page's edges
-get dots: green matches, pink is hidden, grey is outside the picture.
+get dots: green matches, pink is hidden, grey is outside the picture. Red shows
+where Apple sees a hand, orange where our own mask sees something.
 
 - **Flag it** marks this moment in the report.
 - **Test clip** records up to 30 seconds of the camera, without the picture, and
-  what the app knew at every moment. Share both files, so that a problem can be
-  replayed on a computer. The clip shows whatever the camera sees.
+  what the app knew at every moment. Share the file, so that a problem can be
+  replayed on a computer. `Tests/Clip/read-clip.py` takes the data out. The clip shows whatever the camera sees.
 - **Report** copies the numbers as text, or shares them as a data file.
 
 ## The code
@@ -102,9 +113,13 @@ get dots: green matches, pink is hidden, grey is outside the picture.
 | `PageWorker` | Runs the page and hand finding in the background |
 | `PageDetector` | First rough search for the page, with Apple's Vision library |
 | `PageTracker` | Measures and follows the page |
+| `WallTracker` | Keeps the picture in place with the wall's own details |
+| `Steadier` | Turns many small measurements into calm corrections |
 | `EdgeFinder`, `PageSolver` | Find the paper's edges, and fit a page to them |
 | `HandMask` | Finds hands and pens in front of the page |
 | `Page`, `CameraView`, `PictureGeometry`, `Transforms` | The maths |
+| `HandOverlay`, `FlatMap` | The red mask in the developer view |
+| `Feedback` | Short vibrations |
 | `Coach` | Tips when it's too dark or the angle is too flat |
 | `VideoRecorder`, `TestClip` | Record time-lapses and test clips |
 | `TestReport`, `RoomMap`, `EdgeMarks` | Developer view: report, map, dots on the edges |
@@ -116,7 +131,7 @@ makes the Xcode project from it.
 
 | Folder | What it checks | Where it runs |
 | --- | --- | --- |
-| `Tests/Logic`, `Tests/Page`, `Tests/WhiteDesk`, `Tests/Filters` | The maths, following a page in a make-believe room, also on a white table, the styles | `Tests/run-linux.sh` |
+| `Tests/Logic`, `Tests/Page`, `Tests/WhiteDesk`, `Tests/Wall`, `Tests/Filters` | The maths, following a page and a wall in a make-believe room, the styles | `Tests/run-linux.sh` |
 | `Tests/Mac` | Page finding with Vision, drawing, video | A Mac |
 | `Tests/Screens` | Takes pictures of the screens in the iPhone simulator | A Mac |
 | `Tests/Clip`, `Tests/Mask` | Page and hand finding on a real recording | By hand |

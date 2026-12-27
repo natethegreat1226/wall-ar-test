@@ -10,14 +10,18 @@ actor PageWorker {
         var camera: CameraView
         var time: TimeInterval
         var job: Job
+        /// Whether to look for hands with our own mask.
         var findsHands: Bool
+        /// Where Apple's people detection sees somebody. Nil if it isn't needed.
+        var people: CVPixelBuffer?
 
         enum Job {
             /// Find a sheet of paper on this surface.
             case find(on: PicturePose)
             /// Follow the sheet that was found.
             case follow
-            /// Nothing to follow: a fixed part of a wall. Only hands matter.
+            /// Check that the board is still in place on the wall, and look for
+            /// hands in this part of it.
             case watchWall(Page)
         }
     }
@@ -34,11 +38,19 @@ actor PageWorker {
         /// The squares that are covered. Nil when hands weren't looked for.
         var covered: [Bool]?
         var coveredShare: Float = 0
+        /// The squares where Apple's detection sees a person. Nil when not asked.
+        var people: [Bool]?
+        /// How the board should move on the wall, if at all.
+        var wallShift: Shift?
+        /// How many details of the wall are known, and how many agree right now.
+        var wallDetails = 0
+        var wallMatches = 0
         var milliseconds: Double = 0
     }
 
     private let detector = PageDetector()
     private var tracker = PageTracker()
+    private var wallTracker = WallTracker()
     private var handMask = HandMask()
     private var lastSearch: TimeInterval = 0
 
@@ -47,11 +59,18 @@ actor PageWorker {
 
     func reset() {
         tracker = PageTracker()
+        wallTracker = WallTracker()
         handMask = HandMask()
     }
 
     /// Forgets what the page or wall looked like, but not where it is.
     func resetHandMask() {
+        handMask = HandMask()
+    }
+
+    /// Forgets the wall's details, because the board was moved.
+    func resetWall() {
+        wallTracker = WallTracker()
         handMask = HandMask()
     }
 
@@ -74,12 +93,22 @@ actor PageWorker {
                 watched = tracker.page
             case .watchWall(let wall):
                 watched = wall
+                output.wallShift = wallTracker.look(image: image.gray, camera: input.camera)
+                output.wallDetails = wallTracker.provenCount
+                output.wallMatches = wallTracker.matchCount
+                output.shift = wallTracker.lastShift
+            }
+
+            if let people = input.people, let watched {
+                output.people = findPeople(people, on: watched, imageSize: image.gray, camera: input.camera)
             }
 
             if input.findsHands, let watched {
                 handMask.update(page: watched, image: image, camera: input.camera, time: input.time)
-                output.covered = handMask.isCovered
-                output.coveredShare = handMask.coveredShare
+                let covered = output.people.map { HandMask.without($0, in: handMask.isCovered) }
+                    ?? handMask.isCovered
+                output.covered = covered
+                output.coveredShare = Self.share(of: covered)
             }
         }
 
@@ -87,7 +116,9 @@ actor PageWorker {
         output.status = tracker.status
         output.sides = tracker.sides
         output.mismatch = tracker.mismatch
-        output.shift = tracker.lastShift
+        if tracker.page != nil {
+            output.shift = tracker.lastShift
+        }
         output.isMeasured = tracker.isMeasured
         output.viewCount = tracker.viewCount
         output.milliseconds = Date().timeIntervalSince(start) * 1000
@@ -118,6 +149,33 @@ actor PageWorker {
         }
     }
 
+    private static func share(of squares: [Bool]) -> Float {
+        Float(squares.lazy.filter { $0 }.count) / Float(squares.count)
+    }
+
+    private func findPeople(
+        _ people: CVPixelBuffer,
+        on page: Page,
+        imageSize image: GrayImage,
+        camera: CameraView
+    ) -> [Bool]? {
+        CVPixelBufferLockBaseAddress(people, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(people, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(people) else { return nil }
+
+        return HandMask.squares(
+            on: page,
+            coveredIn: GrayImage(
+                pixels: UnsafePointer(base.assumingMemoryBound(to: UInt8.self)),
+                width: CVPixelBufferGetWidth(people),
+                height: CVPixelBufferGetHeight(people),
+                bytesPerRow: CVPixelBufferGetBytesPerRow(people)
+            ),
+            imageSize: Pixel(Float(image.width), Float(image.height)),
+            camera: camera
+        )
+    }
+
     /// Gives access to the brightness and the colours of the camera's picture.
     private func withImage(of picture: CVPixelBuffer, action: (ColorImage) -> Void) {
         CVPixelBufferLockBaseAddress(picture, .readOnly)
@@ -141,6 +199,12 @@ actor PageWorker {
 }
 
 extension PageWorker.Output {
+    /// The share of the page where a hand is, however it was found.
+    var handShare: Float {
+        guard let people, !people.isEmpty else { return coveredShare }
+        return coveredShare + Float(people.lazy.filter { $0 }.count) / Float(people.count)
+    }
+
     /// The share of the page's edges that can be seen, from 0 to 1.
     var edgesVisible: Float {
         let places = sides.count * EdgeFinder.placesPerSide

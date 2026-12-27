@@ -32,6 +32,11 @@ struct SavedWall: @unchecked Sendable {
     private static var pictureFile: URL { folder.appendingPathComponent("picture.png") }
     private static var detailsFile: URL { folder.appendingPathComponent("details.json") }
 
+    /// When the wall was saved. Nil if there is none.
+    static var savedAt: Date? {
+        try? FileManager.default.attributesOfItem(atPath: detailsFile.path)[.modificationDate] as? Date
+    }
+
     static var exists: Bool {
         FileManager.default.fileExists(atPath: detailsFile.path)
     }

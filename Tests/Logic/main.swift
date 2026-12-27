@@ -113,7 +113,30 @@ check(Coach.tip(for: .init(isOnPaper: false, light: 900, angle: 20, distance: 3)
 let clip = TestClip(device: "d", picture: "p", startInReport: 3, pictures: [
     .init(time: 0, tracking: "Good", camera: [1], lens: [1, 1, 0, 0], handShare: 0, pictureState: "shows"),
 ])
-let clipData = try? clip.save(nextTo: FileManager.default.temporaryDirectory.appendingPathComponent("clip.mp4"))
-check(clipData?.lastPathComponent == "clip.json", "clip: the data has the video's name")
+let clipFile = FileManager.default.temporaryDirectory.appendingPathComponent("clip.mp4")
+try Data([0, 0, 0, 8] + "free".utf8).write(to: clipFile)
+try clip.save(into: clipFile)
+let clipBytes = try Data(contentsOf: clipFile)
+check(clipBytes.count == 8 + Int(clipBytes[10]) * 256 + Int(clipBytes[11]), "clip: the data's length is right")
+check(clipBytes[12..<32] == Data(("uuid" + TestClip.marker).utf8), "clip: the data can be found")
+
+// The red mask's place on the screen.
+let screenCorners = [Pixel(100, 50), Pixel(300, 80), Pixel(340, 400), Pixel(60, 380)]
+let map = FlatMap(width: 108, height: 144, corners: screenCorners)!
+let mapped = [map.place(x: 0, y: 0), map.place(x: 108, y: 0), map.place(x: 108, y: 144), map.place(x: 0, y: 144)]
+let mapError = zip(mapped, screenCorners).map { abs($0.x - $1.x) + abs($0.y - $1.y) }.max()!
+check(mapError < 0.01, "red mask: its corners are \(mapError) points off")
+
+// Both masks together: a hand from Apple, and a pen from ours.
+let squareCount = HandMask.rows * HandMask.columns
+let personSquares = (0..<squareCount).map { $0 % HandMask.columns < 40 }
+let ourSquares = (0..<squareCount).map { $0 % HandMask.columns < 60 }
+let left = HandMask.without(personSquares, in: ourSquares)
+check(!left[41] && left[42] && left[59] && !left[60], "both masks: only what Apple missed stays")
+
+// A mask's edge must be soft, not a stair.
+let softMask = MaskPicture(isCovered: rightQuarter, pageWidth: 0.2, pageHeight: 0.2, layout: PictureLayout(), pictureSize: (0.2, 0.2))
+let softRow = softMask.pixels[(softMask.height / 2 * MaskPicture.width)..<((softMask.height / 2 + 1) * MaskPicture.width)]
+check(softRow.filter { $0 > 5 && $0 < 250 }.count >= 3, "mask: the edge fades")
 
 exit(failures == 0 ? 0 : 1)

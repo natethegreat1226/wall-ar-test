@@ -22,7 +22,7 @@ struct TestClip: Encodable {
         var pictureState: String
     }
 
-    var version = 1
+    var version = 2
     var device: String
     var picture: String
     /// Seconds in the report at which the clip began.
@@ -34,10 +34,22 @@ struct TestClip: Encodable {
     /// Clips stop by themselves after this many seconds, so they stay easy to send.
     static let longest: TimeInterval = 30
 
-    /// Writes the data next to the video, under the same name.
-    func save(nextTo video: URL) throws -> URL {
-        let url = video.deletingPathExtension().appendingPathExtension("json")
-        try JSONEncoder().encode(self).write(to: url)
-        return url
+    /// Marks our data in a video file.
+    static let marker = "TraceOverlayClip"
+
+    /// Puts the data at the end of the video file, so there is only one file to
+    /// send. Video players skip parts that they don't know.
+    /// `Tests/Clip/read-clip.py` takes it out again.
+    func save(into video: URL) throws {
+        let data = try JSONEncoder().encode(self)
+        // A part of a video file starts with its length, a type, and here a marker.
+        let length = UInt32(8 + 16 + data.count)
+        var part = Data([24, 16, 8, 0].map { UInt8(length >> $0 & 255) })
+        part += Data("uuid".utf8) + Data(Self.marker.utf8) + data
+
+        let file = try FileHandle(forWritingTo: video)
+        defer { try? file.close() }
+        try file.seekToEnd()
+        try file.write(contentsOf: part)
     }
 }

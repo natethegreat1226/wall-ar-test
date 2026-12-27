@@ -73,7 +73,7 @@ struct ContentView: View {
             return "Allow the camera in Settings, under Wall AR Test."
         }
         if session.isOpeningWall {
-            return "Stand where you stood before and point the phone at the same wall."
+            return "Looking for your saved wall. Stand where you stood before and move the phone slowly."
         }
         if session.trackingStatus == "Too few details" {
             return "The wall is too plain. Put up a few strips of tape or make some pencil marks."
@@ -92,6 +92,9 @@ struct ContentView: View {
 
     private var wallInstruction: String {
         if session.isPlaced {
+            if session.isOnTable {
+                return "Drawing on paper? Tap Fit to page, then the picture follows the sheet."
+            }
             return session.isLocked
                 ? "Locked. Your fingers won't move the picture."
                 : "Drag, pinch and turn the picture with your fingers."
@@ -141,7 +144,14 @@ struct ContentView: View {
             case nil: modeSwitch
             }
 
-            mainButton
+            HStack(spacing: 8) {
+                mainButton
+                if session.isOnTable, !session.isLocked {
+                    mainButton("Fit to page", symbol: "doc.viewfinder", isBright: true) {
+                        session.fitToPage()
+                    }
+                }
+            }
             tabBar
         }
         .lineLimit(1)
@@ -252,7 +262,7 @@ struct ContentView: View {
     private var finishedRecordingRow: some View {
         if let finished = session.finishedRecording {
             HStack {
-                ShareLink(items: finished.files) {
+                ShareLink(item: finished.file) {
                     Label(
                         finished.kind == .timeLapse ? "Save or share the time-lapse" : "Share the test clip",
                         systemImage: "square.and.arrow.up"

@@ -20,8 +20,17 @@ struct TestReport {
         var covered: Float?
         /// Whether the picture could be seen, such as "shows" or "hand hides 12%".
         var pictureState: String?
+        /// Only on a wall: how many of its details agree, how many are known, and
+        /// the correction they ask for, in metres.
+        var wall: WallSample?
         /// Only in paper mode, once the page is found.
         var page: PageSample?
+    }
+
+    struct WallSample: Codable {
+        var matches: Int
+        var details: Int
+        var shift: Float
     }
 
     /// How well the page was followed at one moment.
@@ -65,7 +74,7 @@ struct TestReport {
 
     func text(device: String, picture: String) -> String {
         var lines = [
-            "WALL AR TEST REPORT, version 4",
+            "WALL AR TEST REPORT, version 5",
             "device: \(device)",
             "picture: \(picture)",
             "length: \(Int(samples.last?.time ?? 0)) s",
@@ -81,7 +90,7 @@ struct TestReport {
         lines += [
             "",
             "TIMELINE: sec, tracking, aimed at, points, distance cm, angle, correction cm"
-                + " | hand % | picture | page, edges seen, shift mm, off px, ms",
+                + " | hand % | picture | wall details, shift mm | page, edges seen, shift mm, off px, ms",
         ]
         lines += recentSamples.map(timelineLine)
         return lines.joined(separator: "\n")
@@ -89,13 +98,13 @@ struct TestReport {
 
     /// How much the picture was corrected, in millimetres, one value a second.
     func recentMovement(seconds: Int) -> [Float] {
-        samples.suffix(seconds).map { (($0.page?.shift ?? $0.correction) ?? 0) * 1000 }
+        samples.suffix(seconds).map { (($0.page?.shift ?? $0.wall?.shift ?? $0.correction) ?? 0) * 1000 }
     }
 
     /// Everything that was recorded, as a JSON file.
     func data(device: String, picture: String, roomPoints: [Vector], phonePath: [Vector]) -> Data? {
         struct File: Encodable {
-            var version = 4
+            var version = 5
             var device: String
             var picture: String
             var samples: [Sample]
@@ -170,11 +179,14 @@ struct TestReport {
         ]
         let hand = sample.covered.map { String(format: " | hand %.0f%%", $0 * 100) } ?? ""
         let picture = sample.pictureState.map { " | \($0)" } ?? ""
+        let wall = sample.wall.map {
+            String(format: " | wall %d of %d, %.1f", $0.matches, $0.details, $0.shift * 1000)
+        } ?? ""
         let page = sample.page.map {
             String(format: " | %@, %.0f%%, %.1f, %.1f, %.0f",
                    $0.status, $0.edgesVisible * 100, $0.shift * 1000, $0.mismatch, $0.milliseconds)
         }
-        return columns.joined(separator: ", ") + hand + picture + (page ?? "")
+        return columns.joined(separator: ", ") + hand + picture + wall + (page ?? "")
     }
 
     private func seconds(_ time: TimeInterval) -> String {

@@ -110,7 +110,7 @@ struct DeveloperView: View {
     }
 
     private var graphLabel: String {
-        session.mode == .paper ? "page correction, mm" : "ARKit correction, mm"
+        session.mode == .paper ? "page correction, mm" : "wall correction, mm"
     }
 
     private var numberColumns: some View {
@@ -141,8 +141,12 @@ struct DeveloperView: View {
         if let correction = details.correction {
             lines.append(String(format: "ARKit moved %.1f mm", correction * 1000))
         }
-        if session.pageLook.covered != nil {
-            lines.append(String(format: "hand covers %.0f%%", session.pageLook.coveredShare * 100))
+        let look = session.pageLook
+        if look.covered != nil || look.people != nil {
+            lines.append(String(format: "hand covers %.0f%%", look.handShare * 100))
+        }
+        if session.mode == .wall, session.isPlaced {
+            lines.append("wall \(look.wallMatches) of \(look.wallDetails) details")
         }
         lines.append("picture \(details.pictureState)")
         if session.mode == .paper {

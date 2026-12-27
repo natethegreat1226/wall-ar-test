@@ -104,6 +104,47 @@ struct HandMask {
         learn(tones, isDifferent: isDifferent, isFirstLook: isFirstLook)
     }
 
+    /// Finds the squares where Apple's people detection sees somebody.
+    /// - Parameter people: a small picture of what the camera sees, bright where a person is.
+    static func squares(
+        on page: Page,
+        coveredIn people: GrayImage,
+        imageSize: Pixel,
+        camera: CameraView
+    ) -> [Bool] {
+        let scale = Pixel(Float(people.width), Float(people.height)) / imageSize
+        var result = [Bool](repeating: false, count: count)
+        let start = page.corners[0]
+        let toRight = (page.corners[1] - start) / Float(columns)
+        let toBottom = (page.corners[3] - start) / Float(rows)
+        for row in 0..<rows {
+            for column in 0..<columns {
+                let place = start + toRight * (Float(column) + 0.5) + toBottom * (Float(row) + 0.5)
+                if let pixel = camera.pixel(of: place), let value = people.brightness(at: pixel * scale) {
+                    result[row * columns + column] = value > 127
+                }
+            }
+        }
+        return result
+    }
+
+    /// Our own mask, without what Apple's detection hides already and a rim
+    /// around it. What stays are pens, rulers and hands that Apple missed.
+    static func without(_ people: [Bool], in ours: [Bool]) -> [Bool] {
+        let reach = 2
+        var result = ours
+        for row in 0..<rows {
+            for column in 0..<columns where people[row * columns + column] {
+                for y in max(0, row - reach)...min(rows - 1, row + reach) {
+                    for x in max(0, column - reach)...min(columns - 1, column + reach) {
+                        result[y * columns + x] = false
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     // MARK: - Reading the picture
 
     /// Reads the colour of every square. Nil is outside the picture.
