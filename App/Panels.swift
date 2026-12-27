@@ -15,7 +15,10 @@ struct SideButtons: View {
     }
 
     private var isRecording: Binding<Bool> {
-        Binding(get: { session.isRecording }, set: { _ in session.toggleRecording() })
+        Binding(
+            get: { session.recording == .timeLapse },
+            set: { _ in session.toggleRecording(.timeLapse) }
+        )
     }
 
     private func button(_ name: String, isOn: Binding<Bool>, on: String, off: String) -> some View {

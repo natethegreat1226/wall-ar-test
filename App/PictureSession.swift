@@ -44,9 +44,16 @@ final class PictureSession: ObservableObject {
     @Published private(set) var notice: String?
     /// Advice while something makes the picture less steady.
     @Published private(set) var tip: String?
-    @Published private(set) var isRecording = false
-    /// The latest time-lapse, ready to be shared.
-    @Published var finishedVideo: URL?
+    /// What is being recorded right now.
+    @Published private(set) var recording: VideoRecorder.Kind?
+    /// The latest recording, ready to be shared.
+    @Published private(set) var finishedRecording: FinishedRecording?
+
+    struct FinishedRecording {
+        var kind: VideoRecorder.Kind
+        /// The video, and for a test clip also its data.
+        var files: [URL]
+    }
 
     // What the person can change.
     @Published var mode = Mode.wall {
@@ -64,6 +71,10 @@ final class PictureSession: ObservableObject {
     }
     @Published var handMethods: [Mode: HandMethod] = [.wall: .apple, .paper: .ours] {
         didSet { changeHandMethod() }
+    }
+    /// Draws square fields over the photo, to copy it field by field.
+    @Published var showsGrid = false {
+        didSet { if showsGrid != oldValue { preparePicture() } }
     }
     /// Fingers on the screen don't move the picture while it's locked.
     @Published var isLocked = false
@@ -97,6 +108,7 @@ final class PictureSession: ObservableObject {
     /// Set when the picture was moved on a wall, so the mask has to learn again.
     private var maskIsOutdated = false
     private var lastLayoutChange = Date()
+    private var lastFollowed: TimeInterval = 0
     /// Goes up when the scene is cleared, so that late answers are ignored.
     private var sceneNumber = 0
 
@@ -112,8 +124,12 @@ final class PictureSession: ObservableObject {
     private var noticeTask: Task<Void, Never>?
 
     private var coach = Coach()
-    private var timeLapse: TimeLapse?
+    private var recorder: VideoRecorder?
+    private var recorderIsBusy = false
     private var lastRecordedPicture: TimeInterval = 0
+    private var testClip: TestClip?
+    /// The camera's time at the first picture of the recording.
+    private var recordingStart: TimeInterval?
 
     private var report = TestReport()
     private var roomMap = RoomMap()
@@ -279,6 +295,9 @@ final class PictureSession: ObservableObject {
 
     // MARK: - The picture
 
+    /// False while the test grid stands in for a photo.
+    var hasPhoto: Bool { !picture.isTestGrid }
+
     func use(_ newPicture: TestPicture) {
         picture = newPicture
         preparePicture()
@@ -294,7 +313,9 @@ final class PictureSession: ObservableObject {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
 
-            let image = await preparer.prepare(picture, with: filter)
+            let image = await preparer.prepare(
+                picture, with: filter, showsGrid: showsGrid && hasPhoto
+            )
             guard !Task.isCancelled else { return }
 
             preparedImage = image ?? picture.image
@@ -436,8 +457,16 @@ final class PictureSession: ObservableObject {
         )
     }
 
-    private func use(_ newLook: PageWorker.Output) async {
+    private func use(_ workerLook: PageWorker.Output) async {
         let old = look
+        var newLook = workerLook
+        // A blurred picture or two is no reason to say that the page is covered.
+        if newLook.status == .holding, old.status == .following,
+           Date().timeIntervalSinceReferenceDate - lastFollowed < 0.6 {
+            newLook.status = .following
+        } else if newLook.status == .following {
+            lastFollowed = Date().timeIntervalSinceReferenceDate
+        }
         guard let page = newLook.page else {
             look = newLook
             publishLook()
@@ -510,8 +539,11 @@ final class PictureSession: ObservableObject {
         Task { await pageWorker.resetHandMask() }
     }
 
+    /// Smaller patches are noise. Even the tip of a pen covers more of a page.
+    private static let smallestHand: Float = 0.004
+
     private func updateHandMask() {
-        guard handMethod == .ours, let covered = look.covered, look.coveredShare > 0 else {
+        guard handMethod == .ours, let covered = look.covered, look.coveredShare > Self.smallestHand else {
             board.picture.applyMask(nil)
             return
         }
@@ -559,6 +591,7 @@ final class PictureSession: ObservableObject {
                     layout: layout,
                     filter: filter,
                     opacity: opacity,
+                    showsGrid: showsGrid,
                     board: board.transform
                 )
                 // Writing a large map takes a moment, so it's done in the background.
@@ -583,6 +616,7 @@ final class PictureSession: ObservableObject {
             layout = wall.layout
             opacity = wall.opacity
             filter = wall.filter
+            showsGrid = wall.showsGrid
             preparePicture()
             wallToOpen = (wall, after: arView.session.currentFrame?.timestamp ?? 0)
             isOpeningWall = true
@@ -608,49 +642,111 @@ final class PictureSession: ObservableObject {
         log("saved wall found again")
     }
 
-    // MARK: - Time-lapse
+    // MARK: - Recording
 
-    func toggleRecording() {
-        isRecording ? stopRecording() : startRecording()
+    /// Starts this kind of recording, or stops it if it's running.
+    func toggleRecording(_ kind: VideoRecorder.Kind) {
+        if recording == nil {
+            startRecording(kind)
+        } else if recording == kind {
+            stopRecording()
+        }
     }
 
-    private func startRecording() {
-        timeLapse = TimeLapse()
+    private func startRecording(_ kind: VideoRecorder.Kind) {
+        discardRecording()
+        recorder = VideoRecorder(kind)
+        recording = kind
         lastRecordedPicture = 0
-        finishedVideo = nil
-        isRecording = true
-        show(notice: "Recording a time-lapse. 1 minute of drawing becomes 2 seconds.")
-        log("time-lapse started")
+        recordingStart = nil
+
+        switch kind {
+        case .timeLapse:
+            show(notice: "Recording a time-lapse. 1 minute of drawing becomes 2 seconds.")
+            log("time-lapse started")
+        case .testClip:
+            testClip = TestClip(device: deviceText, picture: pictureText, startInReport: elapsedTime)
+            show(notice: "Recording a test clip. It stops after \(Int(TestClip.longest)) seconds.")
+            log("test clip started")
+        }
     }
 
     /// Also called when the app goes to the background, because iOS stops
     /// video recording there.
     func stopRecording() {
-        guard isRecording, let recording = timeLapse else { return }
-        isRecording = false
-        timeLapse = nil
+        guard let kind = recording, let recorder else { return }
+        var clip = testClip
+        recording = nil
+        self.recorder = nil
+        testClip = nil
 
+        let name = kind == .timeLapse ? "time-lapse" : "test clip"
         let backgroundTime = UIApplication.shared.beginBackgroundTask()
         Task {
-            finishedVideo = await recording.finish()
-            if finishedVideo == nil {
-                show(notice: "The time-lapse couldn't be saved.")
+            if let video = await recorder.finish() {
+                log("\(name) finished")
+                clip?.report = reportText()
+                let data = clip.flatMap { try? $0.save(nextTo: video) }
+                finishedRecording = FinishedRecording(kind: kind, files: [video] + (data.map { [$0] } ?? []))
+            } else {
+                show(notice: "The \(name) couldn't be saved.")
+                log("\(name) failed")
             }
-            log("time-lapse \(finishedVideo == nil ? "failed" : "finished")")
             UIApplication.shared.endBackgroundTask(backgroundTime)
         }
     }
 
+    /// Deletes the latest recording from the app.
+    func discardRecording() {
+        for file in finishedRecording?.files ?? [] {
+            try? FileManager.default.removeItem(at: file)
+        }
+        finishedRecording = nil
+    }
+
     private func record(_ frame: ARFrame) {
-        guard let timeLapse, frame.timestamp >= lastRecordedPicture + TimeLapse.interval else { return }
+        guard let recorder, let kind = recording, !recorderIsBusy,
+              frame.timestamp >= lastRecordedPicture + kind.interval
+        else { return }
         lastRecordedPicture = frame.timestamp
-        let picture = frame.capturedImage
+
+        let start = recordingStart ?? frame.timestamp
+        recordingStart = start
+        let time = frame.timestamp - start
+        if kind == .testClip, time > TestClip.longest {
+            stopRecording()
+            return
+        }
+
+        let image = frame.capturedImage
+        let knowledge = kind == .testClip ? clipPicture(of: frame, time: time) : nil
+        recorderIsBusy = true
         Task {
-            let works = await timeLapse.add(picture)
-            if !works, timeLapse === self.timeLapse {
-                stopRecording()
+            let answer = await recorder.add(image, at: frame.timestamp)
+            recorderIsBusy = false
+            guard recorder === self.recorder else { return }
+            switch answer {
+            case .added: knowledge.map { testClip?.pictures.append($0) }
+            case .skipped: break
+            case .failed: stopRecording()
             }
         }
+    }
+
+    private func clipPicture(of frame: ARFrame, time: TimeInterval) -> TestClip.Picture {
+        let lens = frame.camera.intrinsics
+        return TestClip.Picture(
+            time: time,
+            tracking: frame.camera.trackingState.summary,
+            camera: frame.camera.transform.numbers,
+            lens: [lens.columns.0.x, lens.columns.1.y, lens.columns.2.x, lens.columns.2.y],
+            anchor: board.anchorTransform(in: frame)?.numbers,
+            board: board.isPlaced ? board.transform.numbers : nil,
+            page: look.page.map { [$0.width, $0.height] },
+            pageStatus: mode == .paper ? look.status.rawValue : nil,
+            handShare: look.coveredShare,
+            pictureState: pictureState(in: frame)
+        )
     }
 
     // MARK: - Measuring drift
@@ -776,6 +872,21 @@ final class PictureSession: ObservableObject {
         }
     }
 
+    /// Whether the picture can be seen, and if not, why. For the report.
+    private func pictureState(in frame: ARFrame) -> String {
+        guard isPlaced else { return "not placed" }
+        guard board.picture.entity.isEnabled else { return isHidden ? "hidden" : "blinking" }
+        guard let pose = board.pose(in: frame) else { return "no anchor" }
+        guard board.picture.isReady else { return "not ready" }
+
+        let toCamera = frame.camera.transform.position - pose.center
+        guard toCamera.x.isFinite, pose.up.x.isFinite else { return "lost its place" }
+        guard dot(toCamera, pose.normal) > 0 else { return "seen from behind" }
+
+        let hidden = board.picture.hiddenShare
+        return hidden > 0 ? String(format: "mask hides %.0f%%", hidden * 100) : "shows"
+    }
+
     private func sample(of frame: ARFrame) -> TestReport.Sample {
         let pose = board.pose(in: frame)
         let cameraPosition = frame.camera.transform.position
@@ -790,6 +901,7 @@ final class PictureSession: ObservableObject {
         )
         sample.temperature = ProcessInfo.processInfo.thermalState.summary
         sample.covered = look.covered == nil ? nil : look.coveredShare
+        sample.pictureState = isPlaced ? pictureState(in: frame) : nil
         if mode == .paper, look.page != nil {
             sample.page = TestReport.PageSample(
                 status: look.status.rawValue,
@@ -837,7 +949,8 @@ final class PictureSession: ObservableObject {
             distance: pose.map { length(cameraPosition - $0.center) },
             angle: pose?.viewingAngle(from: cameraPosition),
             correction: board.correction(in: frame),
-            graph: report.recentMovement(seconds: 30)
+            graph: report.recentMovement(seconds: 30),
+            pictureState: pictureState(in: frame)
         )
     }
 
@@ -880,9 +993,9 @@ final class PictureSession: ObservableObject {
         let size = pictureSize
         var parts = [
             "\(mode.rawValue.lowercased()) mode",
-            "\(picture.name) as \(filter.style.rawValue.lowercased())",
+            "\(picture.name) as \(filter.style.rawValue.lowercased())\(showsGrid && hasPhoto ? " with grid" : "")",
             "\(centimetres(size.width)) x \(centimetres(size.height)) cm",
-            "hand mask \(handMethod.rawValue.lowercased())",
+            "hand mask \(handMethod.rawValue.lowercased()), changed \(board.picture.maskChanges) times",
         ]
         if let page = look.page {
             parts.append("page \(pageSizeText(page)) \(look.isMeasured ? "measured" : "estimated")")

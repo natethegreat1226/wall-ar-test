@@ -6,11 +6,40 @@ actor PicturePreparer {
     /// The filters were tuned for pictures of about this size.
     private static let longestSide = 1400
 
-    func prepare(_ picture: TestPicture, with filter: PictureFilter) -> CGImage? {
+    func prepare(_ picture: TestPicture, with filter: PictureFilter, showsGrid: Bool) -> CGImage? {
+        let styled = apply(filter, to: picture)
+        return showsGrid ? styled.flatMap(Self.addGrid) ?? styled : styled
+    }
+
+    private func apply(_ filter: PictureFilter, to picture: TestPicture) -> CGImage? {
         guard filter.style != .original || filter.removesBackground else { return picture.image }
 
         guard let source = Self.read(picture.image) else { return nil }
         return Self.makeImage(from: filter.apply(to: source))
+    }
+
+    /// Draws square fields over the picture, six from left to right.
+    private static func addGrid(to image: CGImage) -> CGImage? {
+        guard let context = makeContext(nil, width: image.width, height: image.height) else { return nil }
+        let (width, height) = (Double(image.width), Double(image.height))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        let square = width / 6
+        let lines = stride(from: 0, through: width + 1, by: square).map {
+            [CGPoint(x: $0, y: 0), CGPoint(x: $0, y: height)]
+        } + stride(from: height, through: 0, by: -square).map {
+            [CGPoint(x: 0, y: $0), CGPoint(x: width, y: $0)]
+        }
+        // A dark line under a light one shows on every picture.
+        for (gray, thickness) in [(0.0, width / 250), (1.0, width / 600)] {
+            context.setStrokeColor(CGColor(gray: gray, alpha: 0.9))
+            context.setLineWidth(thickness)
+            for line in lines {
+                context.addLines(between: line)
+                context.strokePath()
+            }
+        }
+        return context.makeImage()
     }
 
     /// Draws the picture at the right size and takes out its pixels.

@@ -117,6 +117,15 @@ func testDrawing() throws {
     picture.applyMask(nil)
     let restored = try studio.color(x: 0.3, y: 0.7)
     check(restored.x > 180, "mask: removing it shows everything again, \(restored)")
+
+    // Small patches come and go all the time on a phone.
+    for i in 0..<60 {
+        picture.applyMask(i % 2 == 0 ? halfMask(coversTop: i % 4 == 0) : nil)
+        if i % 20 == 19 {
+            let color = try studio.color(x: 0.3, y: 0.3)
+            check(color.x > 180, "mask: the picture shows after \(i + 1) changes, \(color)")
+        }
+    }
 }
 
 // MARK: - Finding a page
@@ -180,32 +189,35 @@ func testFindingPage() async {
 
 // MARK: - Recording
 
-func testTimeLapse() async {
-    let timeLapse = TimeLapse()
-    let nothing = await TimeLapse().finish()
+func testVideo() async {
+    let nothing = await VideoRecorder(.timeLapse).finish()
     check(nothing == nil, "video: nothing recorded gives no video")
 
-    for i in 0..<45 {
-        let picture = cameraPicture([UInt8](repeating: UInt8(i * 5), count: imageWidth * imageHeight))
-        let works = await timeLapse.add(picture)
-        if !works { check(false, "video: picture \(i) was added") }
-        try? await Task.sleep(for: .milliseconds(30))
-    }
-    guard let url = await timeLapse.finish() else { return check(false, "video: finished") }
+    // 45 pictures: 1.5 seconds as a time-lapse, 45 / 16 = 2.8 seconds as a clip.
+    for (kind, length) in [(VideoRecorder.Kind.timeLapse, 1.5), (.testClip, 2.8)] {
+        let recorder = VideoRecorder(kind)
+        for i in 0..<45 {
+            let picture = cameraPicture([UInt8](repeating: UInt8(i * 5), count: imageWidth * imageHeight))
+            let answer = await recorder.add(picture, at: 100 + Double(i) / 16)
+            if answer == .failed { check(false, "video: \(kind) picture \(i) was added") }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        guard let url = await recorder.finish() else { return check(false, "video: \(kind) finished") }
 
-    let video = AVURLAsset(url: url)
-    let seconds = (try? await video.load(.duration).seconds) ?? 0
-    check(abs(seconds - 1.5) < 0.4, "video: 45 pictures last \(seconds) seconds")
-    let track = try? await video.loadTracks(withMediaType: .video).first
-    let transform = try? await track?.load(.preferredTransform)
-    check(abs((transform?.b ?? 0) - 1) < 0.01, "video: upright")
+        let video = AVURLAsset(url: url)
+        let seconds = (try? await video.load(.duration).seconds) ?? 0
+        check(abs(seconds - length) < 0.4, "video: \(kind) lasts \(seconds) seconds")
+        let track = try? await video.loadTracks(withMediaType: .video).first
+        let transform = try? await track?.load(.preferredTransform)
+        check(abs((transform?.b ?? 0) - 1) < 0.01, "video: \(kind) is upright")
+    }
 }
 
 setvbuf(stdout, nil, _IONBF, 0) // Shows every result, also if something crashes later.
 
 if CommandLine.arguments.contains("pages") {
     await testFindingPage()
-    await testTimeLapse()
+    await testVideo()
 }
 if CommandLine.arguments.contains("drawing") {
     do {

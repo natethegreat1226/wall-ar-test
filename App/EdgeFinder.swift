@@ -32,6 +32,10 @@ struct EdgeFinder {
     /// How far the foot of a pad of paper can stick out in the picture, in metres.
     private static let highestPad: Float = 0.010
 
+    /// How much a thin dark line counts, compared with a step to a darker desk.
+    /// It can be a printed line, or the shadow under white paper on a white table.
+    private let thinLineWeight: Float = 0.4
+
     private struct Candidate {
         var place: Int
         /// Distance from the expected edge, in pixels. Positive is off the page.
@@ -151,23 +155,23 @@ struct EdgeFinder {
         var steps: [(offset: Float, weight: Float)] = []
         for i in 3..<(count - 3) {
             let isPeak = drops[i] >= drops[i - 1] && drops[i] > drops[i + 1]
-            guard isPeak, drops[i] >= smallestStep, staysDark(brightness, after: i, drop: drops[i]) else {
-                continue
-            }
+            guard isPeak, drops[i] >= smallestStep else { continue }
+
+            let lasts = staysDark(brightness, after: i, drop: drops[i])
 
             // Fit a small curve through the peak to get between whole pixels.
             let curve = drops[i - 1] - 2 * drops[i] + drops[i + 1]
             let shift = curve < -0.001 ? (drops[i - 1] - drops[i + 1]) / (2 * curve) : 0
             steps.append((
                 offset: Float(i - Int(reach)) + min(0.5, max(-0.5, shift)),
-                weight: 1 + min(1, drops[i] / 40)
+                weight: (1 + min(1, drops[i] / 40)) * (lasts ? 1 : thinLineWeight)
             ))
         }
         return Array(steps.sorted { $0.weight > $1.weight }.prefix(3))
     }
 
     /// Behind the paper's edge comes the desk, which stays darker. Behind a
-    /// printed or drawn line comes paper again, so that isn't an edge.
+    /// printed or drawn line comes paper again, so that's probably no edge.
     private func staysDark(_ brightness: [Float], after step: Int, drop: Float) -> Bool {
         let near = 5
         let far = 9

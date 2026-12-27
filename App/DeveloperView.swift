@@ -14,9 +14,13 @@ struct DeveloperDetails {
     var correction: Float?
     /// Movement over the last 30 seconds, in millimetres. One value a second.
     var graph: [Float] = []
+    var pictureState = "not placed"
 }
 
-/// The panel with the room map, the numbers and the graph.
+/// The panel with the room map, the numbers, the graph and the test tools.
+///
+/// It looks different on purpose: everything in it is orange and has a frame,
+/// so its buttons aren't mistaken for the ones that are for drawing.
 struct DeveloperView: View {
     @ObservedObject var session: PictureSession
     @State private var savedFile: SavedFile?
@@ -28,10 +32,13 @@ struct DeveloperView: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("DEVELOPER", systemImage: "wrench.and.screwdriver.fill")
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundStyle(.orange)
             HStack(alignment: .top, spacing: 10) {
                 RoomMapView(details: session.details)
-                    .frame(width: 150, height: 150)
+                    .frame(width: 130, height: 130)
                     .background(.black, in: RoundedRectangle(cornerRadius: 8))
                 Text(numbers)
                     .font(.system(size: 11, design: .monospaced))
@@ -39,18 +46,52 @@ struct DeveloperView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             MovementGraph(values: session.details.graph, label: graphLabel)
-                .frame(height: 44)
+                .frame(height: 40)
             HStack {
-                Button("Flag it") { session.flag() }
-                Button(reportWasCopied ? "Copied" : "Copy report") { copyReport() }
-                Button("Save data") {
-                    savedFile = session.saveData().map { SavedFile(url: $0) }
-                }
+                Button("Flag it", systemImage: "flag") { session.flag() }
+                clipButton
+                reportMenu
             }
-            .buttonStyle(.bordered)
-            .font(.subheadline)
+            driftTest
         }
+        .buttonStyle(ToolButtonStyle())
+        .padding(10)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.orange.opacity(0.7), lineWidth: 1))
         .sheet(item: $savedFile) { ShareSheet(url: $0.url) }
+    }
+
+    private var clipButton: some View {
+        let isOn = session.recording == .testClip
+        return Button(isOn ? "Stop clip" : "Test clip", systemImage: isOn ? "stop.fill" : "video") {
+            session.toggleRecording(.testClip)
+        }
+        .disabled(session.recording == .timeLapse)
+    }
+
+    private var reportMenu: some View {
+        Menu {
+            Button("Copy as text", systemImage: "doc.on.doc") { copyReport() }
+            Button("Share as a data file", systemImage: "square.and.arrow.up") {
+                savedFile = session.saveData().map { SavedFile(url: $0) }
+            }
+        } label: {
+            Label(reportWasCopied ? "Copied" : "Report", systemImage: "doc.text")
+        }
+    }
+
+    /// Measures how far the picture wanders. It doesn't look for the page.
+    private var driftTest: some View {
+        HStack {
+            Text("Drift test")
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(.secondary)
+            if session.isSpotMarked {
+                Button("Check") { session.checkDrift() }
+                Button("Realign") { session.realign() }
+            }
+            Button(session.isSpotMarked ? "New spot" : "Mark spot") { session.markSpot() }
+                .disabled(!session.isPlaced)
+        }
     }
 
     private var graphLabel: String {
@@ -74,6 +115,7 @@ struct DeveloperView: View {
         if session.pageLook.covered != nil {
             lines.append(String(format: "hand covers %.0f%%", session.pageLook.coveredShare * 100))
         }
+        lines.append("picture \(details.pictureState)")
         if session.mode == .paper {
             lines += pageNumbers
         }
@@ -100,6 +142,21 @@ struct DeveloperView: View {
             try? await Task.sleep(for: .seconds(2))
             reportWasCopied = false
         }
+    }
+}
+
+/// Small orange buttons, only for the developer view.
+private struct ToolButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium, design: .monospaced))
+            .foregroundStyle(.orange)
+            .frame(maxWidth: .infinity, minHeight: 34)
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(.orange.opacity(0.5), lineWidth: 1))
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.5 : 1) : 0.35)
     }
 }
 

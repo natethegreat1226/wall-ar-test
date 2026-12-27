@@ -109,4 +109,11 @@ check(Coach.tip(for: .init(isOnPaper: true, light: 900, angle: 35, distance: 0.4
 check(Coach.tip(for: .init(isOnPaper: true, light: nil, angle: 75, distance: 0.4)) != nil, "coach: sees a flat view")
 check(Coach.tip(for: .init(isOnPaper: false, light: 900, angle: 20, distance: 3)) == nil, "coach: a far wall is fine")
 
+// The data next to a test clip.
+let clip = TestClip(device: "d", picture: "p", startInReport: 3, pictures: [
+    .init(time: 0, tracking: "Good", camera: [1], lens: [1, 1, 0, 0], handShare: 0, pictureState: "shows"),
+])
+let clipData = try? clip.save(nextTo: FileManager.default.temporaryDirectory.appendingPathComponent("clip.mp4"))
+check(clipData?.lastPathComponent == "clip.json", "clip: the data has the video's name")
+
 exit(failures == 0 ? 0 : 1)

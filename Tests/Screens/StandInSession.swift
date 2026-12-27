@@ -24,6 +24,11 @@ final class PictureSession: ObservableObject {
         case ours = "Ours"
     }
 
+    struct FinishedRecording {
+        var kind: VideoRecorder.Kind
+        var files: [URL]
+    }
+
     @Published var trackingStatus = "Good"
     @Published var target = SurfaceFinder.Quality.measured
     @Published var isPlaced = true
@@ -38,8 +43,10 @@ final class PictureSession: ObservableObject {
     @Published var hasSavedWall = true
     @Published var notice: String?
     @Published var tip: String?
-    @Published var isRecording = false
-    @Published var finishedVideo: URL?
+    @Published var recording: VideoRecorder.Kind?
+    @Published var finishedRecording: FinishedRecording?
+    @Published var showsGrid = false
+    var hasPhoto = true
     @Published var mode = Mode.paper
     @Published var layout = PictureLayout()
     @Published var opacity: Float = 0.7
@@ -67,7 +74,12 @@ final class PictureSession: ObservableObject {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("recorded") {
             tip = "It's dark here. Turn on a lamp or the light at the right."
-            finishedVideo = URL(fileURLWithPath: "/tmp/video.mp4")
+            finishedRecording = FinishedRecording(kind: .testClip, files: [URL(fileURLWithPath: "/tmp/video.mp4")])
+        }
+        if arguments.contains("start") {
+            isPlaced = false
+            hasPhoto = false
+            return
         }
         if arguments.contains("wall") {
             mode = .wall
@@ -96,7 +108,8 @@ final class PictureSession: ObservableObject {
             boardCorners: page.corners,
             pointsInView: 214, planes: 2, mapQuality: "good", temperature: "cool",
             distance: 0.43, angle: 38, correction: 0.0012,
-            graph: (0..<30).map { 0.4 + 0.3 * sin(Float($0)) }
+            graph: (0..<30).map { 0.4 + 0.3 * sin(Float($0)) },
+            pictureState: "mask hides 12%"
         )
     }
 
@@ -113,8 +126,9 @@ final class PictureSession: ObservableObject {
     func openSavedWall() {}
     func cancelOpening() {}
     func flag() {}
-    func toggleRecording() { isRecording.toggle() }
-    func stopRecording() { isRecording = false }
+    func toggleRecording(_ kind: VideoRecorder.Kind) { recording = recording == nil ? kind : nil }
+    func stopRecording() { recording = nil }
+    func discardRecording() { finishedRecording = nil }
     func reportText() -> String { "" }
     func saveData() -> URL? { nil }
 

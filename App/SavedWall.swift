@@ -10,6 +10,7 @@ struct SavedWall: @unchecked Sendable {
         var layout: PictureLayout
         var filter: PictureFilter
         var opacity: Float
+        var showsGrid: Bool?
         /// The board's place relative to its anchor, 16 numbers column by column.
         var board: [Float]
     }
@@ -21,6 +22,7 @@ struct SavedWall: @unchecked Sendable {
     var layout: PictureLayout
     var filter: PictureFilter
     var opacity: Float
+    var showsGrid: Bool
     var board: simd_float4x4
 
     private static var folder: URL {
@@ -45,6 +47,7 @@ struct SavedWall: @unchecked Sendable {
             layout: layout,
             filter: filter,
             opacity: opacity,
+            showsGrid: showsGrid,
             board: columns.flatMap { [$0.x, $0.y, $0.z, $0.w] }
         )
 
@@ -76,6 +79,7 @@ struct SavedWall: @unchecked Sendable {
             layout: details.layout,
             filter: details.filter,
             opacity: details.opacity,
+            showsGrid: details.showsGrid ?? false,
             board: simd_float4x4(columns)
         )
     }

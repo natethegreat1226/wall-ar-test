@@ -5,6 +5,9 @@ struct TestPicture {
     var name: String
     var image: CGImage
 
+    /// True for the built-in grid, which stands in until a photo is chosen.
+    var isTestGrid: Bool { name == Self.grid.name }
+
     /// Height divided by width.
     var shape: Float {
         Float(image.height) / Float(image.width)

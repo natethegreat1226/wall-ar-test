@@ -10,6 +10,7 @@ struct ContentView: View {
 
     @StateObject private var session = PictureSession()
     @State private var chosenPhoto: PhotosPickerItem?
+    @State private var isChoosingPhoto = false
     @State private var openPanel: Panel?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -40,6 +41,7 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .onAppear { session.start() }
+        .photosPicker(isPresented: $isChoosingPhoto, selection: $chosenPhoto, matching: .images)
         .onChange(of: chosenPhoto) { _, photo in
             Task { await load(photo) }
         }
@@ -83,7 +85,7 @@ struct ContentView: View {
             return String(format: "%.1f cm away from the green dot. Realign moves the picture back.", drift * 100)
         }
         if session.isSpotMarked {
-            return "Move around, aim at the same detail again, then tap Check drift."
+            return "Move around, aim at the same detail again, then tap Check."
         }
         return session.mode == .wall ? wallInstruction : paperInstruction
     }
@@ -105,7 +107,9 @@ struct ContentView: View {
         let look = session.pageLook
         if let page = look.page {
             if look.status == .holding {
-                return "The page is covered. The picture stays where it was."
+                return look.coveredShare > 0.02
+                    ? "The page is covered. The picture stays where it was."
+                    : "The page's edges are hard to see. If the picture is off, tap Find page again."
             }
             if look.isMeasured {
                 return "On the page, \(session.pageSizeText(page))"
@@ -123,78 +127,142 @@ struct ContentView: View {
 
     // MARK: - Bottom
 
+    /// From top to bottom: an open panel, the one main button, and the tab bar.
     private var controls: some View {
-        VStack(spacing: 10) {
-            Picker("Surface", selection: $session.mode) {
-                ForEach(PictureSession.Mode.allCases, id: \.self) { Text($0.rawValue) }
-            }
-            .pickerStyle(.segmented)
-
-            HStack {
-                placeButton
-                if session.isSpotMarked {
-                    Button("Check drift") { session.checkDrift() }
-                    Button("Realign") { session.realign() }
-                } else {
-                    Button("Mark spot") { session.markSpot() }
-                        .disabled(!session.isPlaced)
-                }
-            }
-            .buttonStyle(.borderedProminent)
-
-            if let video = session.finishedVideo {
-                HStack {
-                    ShareLink("Save or share the time-lapse", item: video)
-                    Button("Close") { session.finishedVideo = nil }
-                }
-                .buttonStyle(.bordered)
-                .font(.subheadline)
+        VStack(spacing: 12) {
+            if session.finishedRecording != nil {
+                finishedRecordingRow
             }
 
             switch openPanel {
             case .style: StylePanel(session: session)
             case .adjust: AdjustPanel(session: session)
             case .developer: DeveloperView(session: session)
-            case nil: EmptyView()
+            case nil: modeSwitch
             }
 
-            HStack {
-                PhotosPicker("Photo", selection: $chosenPhoto, matching: .images)
-                Button("Grid") { session.use(.grid) }
-                panelButton("Style", opens: .style)
-                panelButton("Adjust", opens: .adjust)
-                panelButton("Developer", opens: .developer)
-            }
-            .buttonStyle(.bordered)
-            .font(.subheadline)
+            mainButton
+            tabBar
         }
         .lineLimit(1)
         .minimumScaleFactor(0.6)
         .fixedSize(horizontal: false, vertical: true) // The panels get the height they need.
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
         .background(.black.opacity(0.75))
     }
 
+    /// Like the modes in Apple's camera: the yellow one is on.
+    private var modeSwitch: some View {
+        HStack(spacing: 28) {
+            ForEach(PictureSession.Mode.allCases, id: \.self) { mode in
+                Button(mode.rawValue.uppercased()) { session.mode = mode }
+                    .font(.system(size: 14, weight: session.mode == mode ? .semibold : .regular))
+                    .foregroundStyle(session.mode == mode ? .yellow : .white)
+                    .frame(minWidth: 60, minHeight: 32)
+                    .accessibilityAddTraits(session.mode == mode ? .isSelected : [])
+            }
+        }
+    }
+
+    /// Bright while there is something to place. Once the picture is there it
+    /// steps back, but stays in the same spot to place it again.
     @ViewBuilder
-    private var placeButton: some View {
+    private var mainButton: some View {
         if session.isOpeningWall {
-            Button("Cancel") { session.cancelOpening() }
-        } else if session.mode == .wall {
-            Button(session.isPlaced ? "Move here" : "Place here") { session.placeOnWall() }
-                .disabled(session.target == .nothing || session.isLocked)
+            mainButton("Cancel", symbol: "xmark", isBright: false) { session.cancelOpening() }
         } else if session.isFindingPage {
-            Button("Stop") { session.stopFindingPage() }
+            mainButton("Stop looking", symbol: "xmark", isBright: false) { session.stopFindingPage() }
+        } else if session.mode == .wall {
+            mainButton(
+                session.isPlaced ? "Move picture here" : "Place picture here",
+                symbol: session.isPlaced ? "arrow.up.and.down.and.arrow.left.and.right" : "plus.viewfinder",
+                isBright: !session.isPlaced
+            ) { session.placeOnWall() }
+                .disabled(session.target == .nothing || session.isLocked)
         } else {
-            Button(session.isPlaced ? "Find again" : "Find page") { session.findPage() }
+            mainButton(
+                session.isPlaced ? "Find page again" : "Find page",
+                symbol: session.isPlaced ? "arrow.clockwise" : "doc.viewfinder",
+                isBright: !session.isPlaced
+            ) { session.findPage() }
                 .disabled(session.isLocked)
         }
     }
 
-    private func panelButton(_ title: String, opens panel: Panel) -> some View {
-        Button(title) {
+    private func mainButton(
+        _ title: String,
+        symbol: String,
+        isBright: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+        }
+        .buttonStyle(MainButtonStyle(isBright: isBright))
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            photoTab
+            tab("Grid", symbol: "grid", isOn: session.showsGrid && session.hasPhoto) {
+                session.showsGrid.toggle()
+            }
+            .disabled(!session.hasPhoto) // Without a photo, the test grid shows already.
+            panelTab("Style", symbol: "wand.and.stars", opens: .style)
+            panelTab("Adjust", symbol: "slider.horizontal.3", opens: .adjust)
+            panelTab("Developer", symbol: "wrench.and.screwdriver", opens: .developer)
+        }
+    }
+
+    @ViewBuilder
+    private var photoTab: some View {
+        if session.hasPhoto {
+            Menu {
+                Button("Choose another photo", systemImage: "photo") { isChoosingPhoto = true }
+                Button("Back to the test grid", systemImage: "grid") { session.use(.grid) }
+            } label: {
+                TabLabel(title: "Photo", symbol: "photo", isOn: false)
+            }
+        } else {
+            tab("Photo", symbol: "photo", isOn: false) { isChoosingPhoto = true }
+        }
+    }
+
+    private func panelTab(_ title: String, symbol: String, opens panel: Panel) -> some View {
+        tab(title, symbol: symbol, isOn: openPanel == panel) {
             openPanel = openPanel == panel ? nil : panel
         }
-        .tint(openPanel == panel ? .green : nil)
+    }
+
+    private func tab(
+        _ title: String,
+        symbol: String,
+        isOn: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            TabLabel(title: title, symbol: symbol, isOn: isOn)
+        }
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var finishedRecordingRow: some View {
+        if let finished = session.finishedRecording {
+            HStack {
+                ShareLink(items: finished.files) {
+                    Label(
+                        finished.kind == .timeLapse ? "Save or share the time-lapse" : "Share the test clip",
+                        systemImage: "square.and.arrow.up"
+                    )
+                }
+                Button("Delete", role: .destructive) { session.discardRecording() }
+            }
+            .buttonStyle(.bordered)
+            .font(.subheadline)
+        }
     }
 
     // MARK: - Actions
@@ -207,6 +275,43 @@ struct ContentView: View {
             session.use(picture)
         }
         chosenPhoto = nil // Lets the same photo be picked again.
+    }
+}
+
+/// The one large button.
+private struct MainButtonStyle: ButtonStyle {
+    let isBright: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(isBright ? .black : .white)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(isBright ? Color.white : Color.white.opacity(0.18), in: Capsule())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.35)
+    }
+}
+
+/// A symbol with its name below, without a frame, so it doesn't look like the
+/// main button.
+private struct TabLabel: View {
+    let title: String
+    let symbol: String
+    let isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol)
+                .font(.system(size: 20))
+                .frame(height: 24)
+            Text(title).font(.system(size: 11))
+        }
+        .foregroundStyle(isOn ? .yellow : .white)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .contentShape(Rectangle())
+        .opacity(isEnabled ? 1 : 0.35)
     }
 }
 

@@ -31,7 +31,7 @@ The app stops opening after 7 days. Repeat step 5 to renew it.
 ## Wall mode
 
 1. Aim at the wall and step slowly to the side until it says **Wall found**.
-2. Tap **Place here**. At 60 cm wide, every square of the grid is 10 cm.
+2. Tap **Place picture here**. At 60 cm wide, every square of the grid is 10 cm.
 
 ## Paper mode
 
@@ -53,6 +53,8 @@ The buttons at the right hide the picture, make it blink, lock it, switch the
 light on, and record a time-lapse. Locked means that your fingers and the
 panels can't move the picture by accident.
 
+- **Grid** draws square fields over your photo, to copy it field by field.
+  Without a photo the app shows a test grid.
 - **Fingers** drag, pinch and turn the picture.
 - **Style** turns a photo into lines, grey or a few tones, and can remove the
   background.
@@ -62,12 +64,18 @@ panels can't move the picture by accident.
 - **Save wall** and **Open wall** (in **Adjust**) let you go on with a mural on
   another day. Stand where you stood when you saved it.
 
+If the picture is off, tap **Find page again** (paper) or aim and tap **Move
+picture here** (wall).
+
 ## Measure drift
+
+This test is in the **Developer** panel. It measures how far the picture
+wanders, and doesn't look for the page.
 
 1. Aim the crosshair at a small real detail, such as the corner of a light
    switch or a cross drawn on the paper, and tap **Mark spot**.
 2. Move around and look away. Aim at the real detail again, not at the green
-   dot, and tap **Check drift**. Do this about five times.
+   dot, and tap **Check**. Do this about five times.
 3. If the picture is off, aim at the real detail and tap **Realign**.
 
 ## Developer view
@@ -77,10 +85,10 @@ panels can't move the picture by accident.
 get dots: green matches, pink is hidden, grey is outside the picture.
 
 - **Flag it** marks this moment in the report.
-- **Copy report** copies text for the project chat.
-- **Save data** gives a JSON file with everything that was recorded.
-
-To film a test, use the iPhone's own screen recording.
+- **Test clip** records up to 30 seconds of the camera, without the picture, and
+  what the app knew at every moment. Share both files, so that a problem can be
+  replayed on a computer. The clip shows whatever the camera sees.
+- **Report** copies the numbers as text, or shares them as a data file.
 
 ## The code
 
@@ -98,7 +106,7 @@ To film a test, use the iPhone's own screen recording.
 | `HandMask` | Finds hands and pens in front of the page |
 | `Page`, `CameraView`, `PictureGeometry`, `Transforms` | The maths |
 | `Coach` | Tips when it's too dark or the angle is too flat |
-| `TimeLapse` | Records the time-lapse video |
+| `VideoRecorder`, `TestClip` | Record time-lapses and test clips |
 | `TestReport`, `RoomMap`, `EdgeMarks` | Developer view: report, map, dots on the edges |
 
 These files are in `App`. `project.yml` has the app's settings, and XcodeGen
@@ -108,7 +116,7 @@ makes the Xcode project from it.
 
 | Folder | What it checks | Where it runs |
 | --- | --- | --- |
-| `Tests/Logic`, `Tests/Page`, `Tests/Filters` | The maths, following a page in a make-believe room, the styles | `Tests/run-linux.sh` |
+| `Tests/Logic`, `Tests/Page`, `Tests/WhiteDesk`, `Tests/Filters` | The maths, following a page in a make-believe room, also on a white table, the styles | `Tests/run-linux.sh` |
 | `Tests/Mac` | Page finding with Vision, drawing, video | A Mac |
 | `Tests/Screens` | Takes pictures of the screens in the iPhone simulator | A Mac |
 | `Tests/Clip`, `Tests/Mask` | Page and hand finding on a real recording | By hand |

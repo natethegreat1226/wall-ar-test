@@ -56,16 +56,40 @@ struct SlidingEdge {
     var from: Float
 }
 
+enum Desk {
+    case wood
+    /// As bright as the paper. Only shadows show where the paper ends: a soft
+    /// one at the left and below, and a faint thin line at the other sides.
+    case white
+}
+
+extension Desk {
+    /// How bright the desk is at a place outside the page.
+    func brightness(at spot: PicturePose.Spot, around page: Page) -> Float {
+        switch self {
+        case .wood:
+            return 85 + 12 * Float(sin(Double(spot.right * 160 + spot.up * 15)))
+        case .white:
+            let marble = 200 + 3 * Float(sin(Double(spot.right * 90 + spot.up * 40)))
+            let left = -page.width / 2 - spot.right
+            let below = -page.height / 2 - spot.up
+            let other = max(spot.right - page.width / 2, spot.up - page.height / 2)
+            if other > 0 { return marble - (other < 0.001 ? 14 : 0) }
+            return marble - 40 * max(0, 1 - max(left, below) / 0.005)
+        }
+    }
+}
+
 /// Films the page. `hand` is a strip that covers the page from the lower right.
-func film(_ page: Page, _ camera: CameraView, handWidth: Float = 0, handBrightness: Float = 150, covering edge: SlidingEdge? = nil) -> [UInt8] {
+func film(_ page: Page, _ camera: CameraView, handWidth: Float = 0, handBrightness: Float = 150, covering edge: SlidingEdge? = nil, on desk: Desk = .wood) -> [UInt8] {
     var pixels = [UInt8](repeating: 0, count: imageWidth * imageHeight)
     for y in 0..<imageHeight {
         for x in 0..<imageWidth {
             let direction = camera.direction(through: Pixel(Float(x), Float(y)))
             var brightness: Float = 40
             if let spot = page.pose.spot(alongRayFrom: camera.position, direction: direction) {
-                // A wood-like desk, and paper with a few drawn lines.
-                brightness = 85 + 12 * Float(sin(Double(spot.right * 160 + spot.up * 15)))
+                // The desk, and paper with a few drawn lines.
+                brightness = desk.brightness(at: spot, around: page)
                 if abs(spot.right) < page.width / 2, abs(spot.up) < page.height / 2 {
                     brightness = 205
                     let ringDistance = abs((spot.right * spot.right + spot.up * spot.up).squareRoot() - 0.06)

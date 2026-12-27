@@ -1,0 +1,43 @@
+import Foundation
+
+/// What the app knew at every picture of a test clip. Together with the video,
+/// this replays a problem on a computer exactly as it happened on the phone.
+struct TestClip: Encodable {
+    struct Picture: Encodable {
+        /// Seconds since the clip began. The same time as in the video.
+        var time: Double
+        var tracking: String
+        /// The phone's place in the room, 16 numbers column by column.
+        var camera: [Float]
+        /// Focal length and optical centre in pixels: x, y, x, y.
+        var lens: [Float]
+        /// Where the picture's anchor is, and the page or wall relative to it.
+        var anchor: [Float]?
+        var board: [Float]?
+        /// The page's width and height in metres.
+        var page: [Float]?
+        var pageStatus: String?
+        var handShare: Float
+        /// Whether the picture could be seen, such as "shows" or "hidden".
+        var pictureState: String
+    }
+
+    var version = 1
+    var device: String
+    var picture: String
+    /// Seconds in the report at which the clip began.
+    var startInReport: Double
+    /// The text report from the end of the clip.
+    var report = ""
+    var pictures: [Picture] = []
+
+    /// Clips stop by themselves after this many seconds, so they stay easy to send.
+    static let longest: TimeInterval = 30
+
+    /// Writes the data next to the video, under the same name.
+    func save(nextTo video: URL) throws -> URL {
+        let url = video.deletingPathExtension().appendingPathExtension("json")
+        try JSONEncoder().encode(self).write(to: url)
+        return url
+    }
+}

@@ -8,6 +8,11 @@ extension simd_float4x4 {
     var zAxis: Vector { Vector(columns.2.x, columns.2.y, columns.2.z) }
     var position: Vector { Vector(columns.3.x, columns.3.y, columns.3.z) }
 
+    /// All 16 numbers, column by column.
+    var numbers: [Float] {
+        [columns.0, columns.1, columns.2, columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] }
+    }
+
     init(_ pose: PicturePose) {
         self.init(
             SIMD4(pose.right, 0),

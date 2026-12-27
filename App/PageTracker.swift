@@ -48,6 +48,49 @@ struct PageTracker {
     /// From `correctSize`: the first guess of the size was wrong.
     private var sizeProposal: Proposal?
 
+    /// The corrections that the last looks asked for.
+    private var recentShifts: [Shift] = []
+
+    /// A slide over the desk in metres, and a turn in radians.
+    private struct Shift {
+        var right: Float = 0
+        var up: Float = 0
+        var turn: Float = 0
+
+        init() {}
+
+        init(from old: Page, to new: Page) {
+            let move = new.pose.center - old.pose.center
+            right = dot(move, old.pose.right)
+            up = dot(move, old.pose.up)
+            turn = -dot(new.pose.up, old.pose.right)
+        }
+
+        /// A turn counts as far as it moves the edge of a sheet, 15 cm out.
+        var squaredSize: Float { right * right + up * up + turn * turn * 0.15 * 0.15 }
+        var size: Float { squaredSize.squareRoot() }
+
+        func applied(to page: Page) -> Page {
+            var result = page
+            result.pose.center += page.pose.right * right + page.pose.up * up
+            result.pose.up = normalized(page.pose.up - page.pose.right * turn)
+            result.pose.right = cross(result.pose.up, page.pose.normal)
+            return result
+        }
+
+        static func combine(_ a: Shift, _ b: Shift, _ action: (Float, Float) -> Float) -> Shift {
+            var result = Shift()
+            result.right = action(a.right, b.right)
+            result.up = action(a.up, b.up)
+            result.turn = action(a.turn, b.turn)
+            return result
+        }
+        static func + (a: Shift, b: Shift) -> Shift { combine(a, b, +) }
+        static func - (a: Shift, b: Shift) -> Shift { combine(a, b, -) }
+        static func * (a: Shift, factor: Float) -> Shift { combine(a, a) { value, _ in value * factor } }
+        static func / (a: Shift, divisor: Float) -> Shift { a * (1 / divisor) }
+    }
+
     static let viewsNeeded = 4
 
     private enum Limits {
@@ -59,6 +102,9 @@ struct PageTracker {
         /// A size that is off by more than this was a wrong first fit.
         static let wrongSize: Float = 0.003
         static let smoothing: Float = 0.3
+        /// How many looks have to agree before the page moves. A look takes 0.06 s.
+        static let looksToCompare = 12
+        static let fewestLooks = 4
         /// Corrections below this are left alone, so the picture never trembles.
         static let tinyShift: Float = 0.0005
         static let mismatch: Float = 2.0
@@ -66,6 +112,8 @@ struct PageTracker {
         static let looksBeforeMoving = 3
         static let timeBeforeMoving = 0.4
         static let mostViews = 12
+        /// How far off a measured size can be, as a share.
+        static let sizeError: Float = 0.05
         /// Degrees between two views before the second one adds anything.
         static let viewSpacing: Float = 6
         /// Degrees that the views must span to measure the size.
@@ -97,6 +145,7 @@ struct PageTracker {
             normal: Vector(0, 0, 1)
         )
         views = []
+        recentShifts = []
         nearbyProposal = nil
         farProposal = nil
         sizeProposal = nil
@@ -137,10 +186,7 @@ struct PageTracker {
         if !isMeasured, correctSize(view, time: time) { return }
 
         // One side alone could be the edge of a sleeve or a ruler.
-        guard showsCorner(sides),
-              let solution = solver.solve(page, views: [view], freedom: .place),
-              solution.mismatch < Limits.mismatch
-        else {
+        guard let (solution, usedSides) = place(page, in: view) else {
             status = .holding
             nearbyProposal = nil
             return
@@ -149,15 +195,61 @@ struct PageTracker {
         mismatch = solution.mismatch
         lastShift = solution.page.largestCornerDistance(to: page)
 
+        // Without all sides agreeing, a large shift isn't believable.
+        if usedSides < sides.filter(\.isGood).count, lastShift >= Limits.smallShift {
+            status = .holding
+            nearbyProposal = nil
+            return
+        }
+
         if lastShift < Limits.smallShift {
             nearbyProposal = nil
-            if lastShift > Limits.tinyShift {
-                self.page = blend(page, towards: solution.page)
-            }
+            correct(page, towards: solution.page)
             collect(view)
         } else {
+            recentShifts = []
             consider(solution.page, as: \.nearbyProposal, time: time)
         }
+    }
+
+    /// Fits the page to the sides that agree with each other. A shadow next to
+    /// one side can look like an edge, so that side may be left out.
+    private func place(_ page: Page, in view: PageSolver.View) -> (PageSolver.Solution, usedSides: Int)? {
+        let choices = [view] + view.sides.indices.map { left in
+            var other = view
+            other.sides.remove(at: left)
+            return other
+        }
+        for choice in choices where showsCorner(choice.sides) {
+            if let solution = solver.solve(page, views: [choice], freedom: .place),
+               solution.mismatch < Limits.mismatch {
+                return (solution, choice.sides.filter(\.isGood).count)
+            }
+        }
+        return nil
+    }
+
+    /// Every look is off by a millimetre or so, each time in another direction.
+    /// Moving along with that would make the picture tremble. So the page only
+    /// moves when the last looks agree on where it should go.
+    private mutating func correct(_ page: Page, towards new: Page) {
+        let shift = Shift(from: page, to: new)
+        recentShifts.append(shift)
+        if recentShifts.count > Limits.looksToCompare {
+            recentShifts.removeFirst()
+        }
+        guard recentShifts.count >= Limits.fewestLooks else { return }
+
+        let count = Float(recentShifts.count)
+        let mean = recentShifts.reduce(Shift(), +) / count
+        let spread = (recentShifts.map { ($0 - mean).squaredSize }.reduce(0, +) / count).squareRoot()
+        let doubt = 2 * spread / count.squareRoot()
+        guard mean.size > max(Limits.tinyShift, doubt) else { return }
+
+        let step = mean * Limits.smoothing
+        self.page = step.applied(to: page)
+        // What was seen before is now that much closer.
+        recentShifts = recentShifts.map { $0 - step }
     }
 
     /// The first fit can stop at a wrong line. While all four sides are in plain
@@ -253,6 +345,7 @@ struct PageTracker {
         if proposal.count >= Limits.looksBeforeMoving,
            time - proposal.firstSeen >= Limits.timeBeforeMoving {
             page = newPage
+            recentShifts = []
             // A far proposal outlives a near one: a lifted sheet also looks as
             // if it had slid a little.
             nearbyProposal = nil
@@ -262,17 +355,6 @@ struct PageTracker {
             }
             views = [] // They showed the page in its old place.
         }
-    }
-
-    private func blend(_ old: Page, towards new: Page) -> Page {
-        func mix(_ a: Vector, _ b: Vector) -> Vector {
-            a + (b - a) * Limits.smoothing
-        }
-        var result = new
-        result.pose.center = mix(old.pose.center, new.pose.center)
-        result.pose.up = normalized(mix(old.pose.up, new.pose.up))
-        result.pose.right = cross(result.pose.up, result.pose.normal)
-        return result
     }
 
     // MARK: - Measuring the paper
@@ -299,13 +381,25 @@ struct PageTracker {
 
         let span = views.flatMap { a in views.map { angle(between: a, and: $0, at: page) } }.max() ?? 0
         guard views.count >= Self.viewsNeeded, span > Limits.viewSpan,
-              let solution = solver.solve(page, views: views, freedom: .everything),
-              solution.mismatch < Limits.mismatch
+              let measured = solver.solve(page, views: views, freedom: .everything),
+              measured.mismatch < Limits.mismatch
         else { return }
+        let solution = withStandardSize(measured) ?? measured
 
         self.page = solution.page
+        recentShifts = []
         pageAtFirstView = solution.page
         isMeasured = true
+    }
+
+    /// Most sheets are Letter, A4 or another standard size. If one of them
+    /// explains the views about as well as the measured size, it's that one,
+    /// which also gives the height of the desk more exactly.
+    private func withStandardSize(_ measured: PageSolver.Solution) -> PageSolver.Solution? {
+        measured.page.nearbyStandardSizes(tolerance: Limits.sizeError)
+            .compactMap { solver.solve($0, views: views, freedom: .placeAndDesk) }
+            .filter { $0.mismatch < measured.mismatch * 1.25 + 0.15 }
+            .min { $0.mismatch < $1.mismatch }
     }
 
     private func angle(between a: PageSolver.View, and b: PageSolver.View, at page: Page) -> Float {

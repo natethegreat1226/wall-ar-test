@@ -9,9 +9,11 @@ final class PictureEntity {
 
     private var texture: TextureResource?
     private var shownImage: CGImage?
-    private var maskTexture: TextureResource?
-    private var maskSize = CGSize.zero
+    private static let openMask = MaskPicture.showingAll.texture
+    private var maskTexture = PictureEntity.openMask
     private var shownMask: MaskPicture?
+    /// How often the mask changed, for the report.
+    private(set) var maskChanges = 0
     private var size = SIMD2<Float>.zero
     private var opacity: Float = 1
 
@@ -33,23 +35,28 @@ final class PictureEntity {
     }
 
     /// Hides the parts of the picture that a hand is in front of. Nil shows it all.
+    ///
+    /// Every mask gets a new texture. Changing the contents of a texture that is
+    /// being drawn, or taking a mask off a material, isn't reliable in RealityKit.
     func applyMask(_ mask: MaskPicture?) {
-        // RealityKit keeps using a mask after it's taken off the material. So
-        // the last mask stays, with every part of the picture showing.
-        let newMask = mask ?? shownMask?.showingEverything
-        guard newMask != shownMask, let image = newMask?.image else { return }
-        shownMask = newMask
+        guard mask != shownMask,
+              let newTexture = mask == nil ? Self.openMask : mask?.texture
+        else { return }
+        shownMask = mask
+        maskChanges += 1
+        maskTexture = newTexture
+        updateMaterial()
+    }
 
-        let newMaskSize = CGSize(width: image.width, height: image.height)
-        let options = TextureResource.CreateOptions(semantic: .raw, mipmapsMode: .none)
-        if let maskTexture, maskSize == newMaskSize {
-            // The material keeps using the same texture, with new contents.
-            try? maskTexture.replace(withImage: image, options: options)
-        } else {
-            maskTexture = try? TextureResource.generate(from: image, options: options)
-            maskSize = newMaskSize
-            updateMaterial()
-        }
+    /// The share of the picture that the mask hides, from 0 to 1.
+    var hiddenShare: Float {
+        guard let pixels = shownMask?.pixels, !pixels.isEmpty else { return 0 }
+        return 1 - Float(pixels.reduce(0) { $0 + Int($1) }) / Float(pixels.count * 255)
+    }
+
+    /// False when something is missing that the picture needs to be drawn.
+    var isReady: Bool {
+        entity.isActive && texture != nil && maskTexture != nil && size.x > 0 && size.y > 0
     }
 
     private func updateMaterial() {
@@ -65,10 +72,16 @@ final class PictureEntity {
 }
 
 private extension MaskPicture {
-    var showingEverything: MaskPicture {
-        var result = self
-        result.pixels = [UInt8](repeating: 255, count: pixels.count)
-        return result
+    static let showingAll = MaskPicture(
+        isCovered: [Bool](repeating: false, count: HandMask.rows * HandMask.columns),
+        pageWidth: 1, pageHeight: 1, layout: PictureLayout(), pictureSize: (1, 0.1)
+    )
+
+    @MainActor
+    var texture: TextureResource? {
+        image.flatMap {
+            try? TextureResource.generate(from: $0, options: .init(semantic: .raw, mipmapsMode: .none))
+        }
     }
 
     /// The same value in all four channels, so it doesn't matter which one is read.

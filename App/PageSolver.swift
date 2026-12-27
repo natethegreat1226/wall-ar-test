@@ -17,12 +17,16 @@ struct PageSolver {
         case placeAndSize
         /// Also the height of the desk and its tilt. Needs several views.
         case everything
+        /// Everything except the size, for a sheet with a known size.
+        case placeAndDesk
 
-        fileprivate var count: Int {
+        /// Positions in `expectedChange`.
+        fileprivate var values: [Int] {
             switch self {
-            case .place: return 3
-            case .placeAndSize: return 5
-            case .everything: return 8
+            case .place: return [0, 1, 2]
+            case .placeAndSize: return [0, 1, 2, 3, 4]
+            case .everything: return [0, 1, 2, 3, 4, 5, 6, 7]
+            case .placeAndDesk: return [0, 1, 2, 5, 6, 7]
             }
         }
     }
@@ -47,19 +51,27 @@ struct PageSolver {
     ]
 
     func solve(_ start: Page, views: [View], freedom: Freedom) -> Solution? {
-        let size = freedom.count
+        let values = freedom.values
+        let size = values.count
+        func page(changedBy change: [Double]) -> Page {
+            var all = [Double](repeating: 0, count: expectedChange.count)
+            for (value, amount) in zip(values, change) {
+                all[value] = amount
+            }
+            return moved(start, by: all)
+        }
         var change = [Double](repeating: 0, count: size)
 
         for _ in 0..<passes {
             var matrix = [[Double]](repeating: [Double](repeating: 0, count: size), count: size)
             var vector = [Double](repeating: 0, count: size)
             for i in 0..<size {
-                let stiffness = 1 / (expectedChange[i] * expectedChange[i])
+                let stiffness = 1 / (expectedChange[values[i]] * expectedChange[values[i]])
                 matrix[i][i] = stiffness
                 vector[i] = -stiffness * change[i]
             }
 
-            let now = distances(moved(start, by: change), views: views)
+            let now = distances(page(changedBy: change), views: views)
             guard now.count >= 12 else { return nil }
 
             // See how every distance reacts to a tiny change of each value.
@@ -67,7 +79,7 @@ struct PageSolver {
             let reactions: [[Float]] = (0..<size).map { i in
                 var nudged = change
                 nudged[i] += nudge
-                return distances(moved(start, by: nudged), views: views)
+                return distances(page(changedBy: nudged), views: views)
             }
             guard reactions.allSatisfy({ $0.count == now.count }) else { return nil }
 
@@ -90,12 +102,12 @@ struct PageSolver {
             }
         }
 
-        let page = moved(start, by: change)
-        guard page.width > 0.03, page.height > 0.03 else { return nil }
+        let result = page(changedBy: change)
+        guard result.width > 0.03, result.height > 0.03 else { return nil }
 
-        let remaining = distances(page, views: views).map(abs).sorted()
+        let remaining = distances(result, views: views).map(abs).sorted()
         guard !remaining.isEmpty else { return nil }
-        return Solution(page: page, mismatch: remaining[remaining.count / 2])
+        return Solution(page: result, mismatch: remaining[remaining.count / 2])
     }
 
     /// The distance in pixels from every seen edge point to the page's side.
@@ -121,7 +133,7 @@ struct PageSolver {
 
     private func moved(_ page: Page, by change: [Double]) -> Page {
         func value(_ i: Int) -> Float {
-            i < change.count ? Float(change[i]) : 0
+            Float(change[i])
         }
 
         var result = page

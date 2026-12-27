@@ -40,6 +40,18 @@ struct Page {
         StandardSize.all.first { $0.matches(width: width, height: height) }
     }
 
+    /// This page with each standard size that is about as large.
+    func nearbyStandardSizes(tolerance: Float) -> [Page] {
+        StandardSize.all
+            .filter { $0.matches(width: width, height: height, tolerance: tolerance) }
+            .map { size in
+                var result = self
+                result.width = width < height ? size.short : size.long
+                result.height = width < height ? size.long : size.short
+                return result
+            }
+    }
+
     struct StandardSize {
         var name: String
         var short: Float
@@ -54,8 +66,7 @@ struct Page {
             StandardSize(name: "Tabloid", short: 0.2794, long: 0.4318),
         ]
 
-        func matches(width: Float, height: Float) -> Bool {
-            let tolerance: Float = 0.012
+        func matches(width: Float, height: Float, tolerance: Float = 0.012) -> Bool {
             return abs(min(width, height) / short - 1) < tolerance
                 && abs(max(width, height) / long - 1) < tolerance
         }
