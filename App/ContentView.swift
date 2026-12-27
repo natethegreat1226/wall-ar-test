@@ -200,7 +200,7 @@ struct ContentView: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
         }
-        .buttonStyle(MainButtonStyle(isBright: isBright))
+        .buttonStyle(MainButtonStyle(isBright: isBright, height: openPanel == .developer ? 42 : 50))
     }
 
     private var tabBar: some View {
@@ -281,13 +281,14 @@ struct ContentView: View {
 /// The one large button.
 private struct MainButtonStyle: ButtonStyle {
     let isBright: Bool
+    let height: CGFloat
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
             .foregroundStyle(isBright ? .black : .white)
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .frame(maxWidth: .infinity, minHeight: height)
             .background(isBright ? Color.white : Color.white.opacity(0.18), in: Capsule())
             .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.35)
     }

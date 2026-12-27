@@ -42,28 +42,32 @@ struct DeveloperView: View {
                 Spacer()
                 Picker("Show", selection: $showsMap) {
                     Text("Numbers").tag(false)
-                    Text("Map").tag(true)
+                    Text("Map, graph").tag(true)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 160)
+                .frame(width: 190)
             }
             Group {
                 if showsMap {
-                    RoomMapView(details: session.details)
-                        .background(.black, in: RoundedRectangle(cornerRadius: 8))
+                    HStack(spacing: 8) {
+                        RoomMapView(details: session.details)
+                            .background(.black, in: RoundedRectangle(cornerRadius: 8))
+                        MovementGraph(values: session.details.graph, label: graphLabel)
+                    }
                 } else {
                     numberColumns
                 }
             }
             .frame(height: 96)
-            MovementGraph(values: session.details.graph, label: graphLabel)
-                .frame(height: 30)
             HStack {
                 Button("Flag it", systemImage: "flag") { session.flag() }
                 clipButton
                 reportMenu
             }
-            driftTest
+            // The row for sharing a recording needs this space for a moment.
+            if session.finishedRecording == nil {
+                driftTest
+            }
         }
         .buttonStyle(ToolButtonStyle())
         .padding(8)
@@ -106,7 +110,7 @@ struct DeveloperView: View {
     }
 
     private var graphLabel: String {
-        session.mode == .paper ? "page correction, mm" : "correction by ARKit, mm"
+        session.mode == .paper ? "page correction, mm" : "ARKit correction, mm"
     }
 
     private var numberColumns: some View {
@@ -286,7 +290,7 @@ private struct MovementGraph: View {
         }
         .background(.black, in: RoundedRectangle(cornerRadius: 6))
         .overlay(alignment: .topLeading) {
-            Text(String(format: "%@, top %.1f, last 30 s", label, top))
+            Text(String(format: "%@\n30 s, top %.1f", label, top))
                 .font(.system(size: 9, design: .monospaced))
                 .padding(3)
         }

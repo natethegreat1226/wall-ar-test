@@ -80,8 +80,8 @@ wanders, and doesn't look for the page.
 
 ## Developer view
 
-**Developer** shows ARKit's points in the camera view, live numbers or a
-3D map of the room (drag to turn it), and a graph. In paper mode the page's edges
+**Developer** shows ARKit's points in the camera view, and either live
+numbers or a 3D map of the room (drag to turn it) with a graph. In paper mode the page's edges
 get dots: green matches, pink is hidden, grey is outside the picture.
 
 - **Flag it** marks this moment in the report.

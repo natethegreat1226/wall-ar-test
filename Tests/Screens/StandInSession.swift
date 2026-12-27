@@ -72,6 +72,9 @@ final class PictureSession: ObservableObject {
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("shared") {
+            finishedRecording = FinishedRecording(kind: .testClip, files: [URL(fileURLWithPath: "/tmp/video.mp4")])
+        }
         if arguments.contains("recorded") {
             tip = "It's dark here. Turn on a lamp or the light at the right."
             finishedRecording = FinishedRecording(kind: .testClip, files: [URL(fileURLWithPath: "/tmp/video.mp4")])
