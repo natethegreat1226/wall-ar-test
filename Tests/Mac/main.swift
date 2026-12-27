@@ -177,10 +177,16 @@ func testFindingPage() async {
     check(covered.status == .following, "page: still followed under the arm")
 }
 
-do {
-    try testDrawing()
-} catch {
-    check(false, "draw: \(error)")
+setvbuf(stdout, nil, _IONBF, 0) // Shows every result, also if something crashes later.
+
+if CommandLine.arguments.contains("pages") {
+    await testFindingPage()
 }
-await testFindingPage()
+if CommandLine.arguments.contains("drawing") {
+    do {
+        try testDrawing()
+    } catch {
+        check(false, "draw: \(error)")
+    }
+}
 exit(failures == 0 ? 0 : 1)

@@ -29,6 +29,9 @@ struct EdgeFinder {
     /// How far a point may be from the line, in pixels.
     private let lineTolerance: Float = 1.8
 
+    /// How far the foot of a pad of paper can stick out in the picture, in metres.
+    private static let highestPad: Float = 0.010
+
     private struct Candidate {
         var place: Int
         /// Distance from the expected edge, in pixels. Positive is off the page.
@@ -47,7 +50,8 @@ struct EdgeFinder {
         guard corners.count == 4 else { return [] }
 
         let middle = corners.reduce(Pixel.zero, +) / 4
-        let wantedReach = searchDistance * camera.pixelsPerMetre(at: page.pose.center)
+        let pixelsPerMetre = camera.pixelsPerMetre(at: page.pose.center)
+        let wantedReach = searchDistance * pixelsPerMetre
         let reach = min(90, max(10, wantedReach))
 
         return (0..<4).map { index in
@@ -57,6 +61,7 @@ struct EdgeFinder {
                 to: corners[(index + 1) % 4],
                 pageMiddle: middle,
                 reach: reach,
+                padHeight: Self.highestPad * pixelsPerMetre,
                 image: image
             )
         }
@@ -68,6 +73,7 @@ struct EdgeFinder {
         to end: Pixel,
         pageMiddle: Pixel,
         reach: Float,
+        padHeight: Float,
         image: GrayImage
     ) -> Side {
         var side = Side(index: index)
@@ -101,7 +107,7 @@ struct EdgeFinder {
             candidates += steps.map { Candidate(place: place, offset: $0.offset, weight: $0.weight) }
         }
 
-        for candidate in pointsOnBestLine(candidates, reach: reach) {
+        for candidate in pointsOnBestLine(candidates, reach: reach, padHeight: padHeight) {
             side.isVisible[candidate.place] = true
             side.points.append(position(of: candidate.place) + outward * candidate.offset)
         }
@@ -174,40 +180,61 @@ struct EdgeFinder {
         return lastingDrop > max(2.5, 0.2 * drop)
     }
 
-    /// Tries lines through pairs of steps and keeps the one with most support.
-    private func pointsOnBestLine(_ candidates: [Candidate], reach: Float) -> [Candidate] {
-        var best: [Candidate] = []
-        var bestScore: Float = 0
+    /// A straight line through some of the steps.
+    private struct Line {
+        var points: [Candidate] = []
+        var score: Float = 0
+        var offsetAtMiddle: Float = 0
+    }
 
-        for (i, first) in candidates.enumerated() {
-            for second in candidates[(i + 1)...] where second.place - first.place >= 8 {
-                let slope = (second.offset - first.offset) / Float(second.place - first.place)
-                let middlePlace = Float(Self.placesPerSide - 1) / 2
-                let offsetAtMiddle = first.offset + slope * (middlePlace - Float(first.place))
-                guard abs(slope) * middlePlace < reach else { continue }
+    private func pointsOnBestLine(_ candidates: [Candidate], reach: Float, padHeight: Float) -> [Candidate] {
+        var line = bestLine(candidates, reach: reach)
 
-                var score: Float = 0
-                for candidate in candidates {
-                    let expected = first.offset + slope * Float(candidate.place - first.place)
-                    if abs(candidate.offset - expected) < lineTolerance {
-                        score += candidate.weight
-                    }
-                }
-                // When two lines are about as good, the expected place wins.
-                score *= 1 - 0.25 * min(1, abs(offsetAtMiddle) / reach)
-
-                if score > bestScore {
-                    bestScore = score
-                    best = candidates.filter {
-                        let expected = first.offset + slope * Float($0.place - first.place)
-                        return abs($0.offset - expected) < lineTolerance
-                    }
-                }
-            }
+        // A pad of paper shows two lines: the edge of the top sheet and, a bit
+        // further out, the foot of the pad. The top sheet is the one that counts.
+        let further = candidates.filter { candidate in
+            !line.points.contains { $0.place == candidate.place && $0.offset <= candidate.offset + 2.5 }
+        }
+        let inner = bestLine(further, reach: reach)
+        let distance = line.offsetAtMiddle - inner.offsetAtMiddle
+        if inner.score > line.score * 0.6, inner.points.count >= 20, distance > 2.5, distance < padHeight {
+            line = inner
         }
 
         // Keep one step for each place.
         var usedPlaces = Set<Int>()
-        return best.filter { usedPlaces.insert($0.place).inserted }
+        return line.points.filter { usedPlaces.insert($0.place).inserted }
+    }
+
+    /// Tries lines through pairs of steps and keeps the one with most support.
+    private func bestLine(_ candidates: [Candidate], reach: Float) -> Line {
+        var best = Line()
+        let middlePlace = Float(Self.placesPerSide - 1) / 2
+
+        for (i, first) in candidates.enumerated() {
+            for second in candidates[(i + 1)...] where second.place - first.place >= 8 {
+                let slope = (second.offset - first.offset) / Float(second.place - first.place)
+                let offsetAtMiddle = first.offset + slope * (middlePlace - Float(first.place))
+                guard abs(slope) * middlePlace < reach else { continue }
+
+                func isOnLine(_ candidate: Candidate) -> Bool {
+                    let expected = first.offset + slope * Float(candidate.place - first.place)
+                    return abs(candidate.offset - expected) < lineTolerance
+                }
+                var score: Float = 0
+                for candidate in candidates where isOnLine(candidate) {
+                    score += candidate.weight
+                }
+                // When two lines are about as good, the expected place wins.
+                score *= 1 - 0.25 * min(1, abs(offsetAtMiddle) / reach)
+
+                if score > best.score {
+                    best = Line(
+                        points: candidates.filter(isOnLine), score: score, offsetAtMiddle: offsetAtMiddle
+                    )
+                }
+            }
+        }
+        return best
     }
 }

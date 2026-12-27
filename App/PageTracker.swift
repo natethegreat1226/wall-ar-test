@@ -163,7 +163,7 @@ struct PageTracker {
     /// The first fit can stop at a wrong line. While all four sides are in plain
     /// view, the size may still change. Returns true if it did.
     private mutating func correctSize(_ view: PageSolver.View, time: Double) -> Bool {
-        guard let page, view.sides.count == 4, view.sides.allSatisfy(\.isGood),
+        guard let page, view.sides.count == 4, view.sides.allSatisfy(\.isClear),
               let solution = solver.solve(page, views: [view], freedom: .placeAndSize),
               solution.mismatch < Limits.mismatch,
               max(abs(solution.page.width - page.width), abs(solution.page.height - page.height))
