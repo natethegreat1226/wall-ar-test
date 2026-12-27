@@ -8,6 +8,7 @@ struct DeveloperDetails {
     var pointsInView = 0
     var planes = 0
     var mapQuality = "none"
+    var temperature = "cool"
     var distance: Float?
     var angle: Float?
     var correction: Float?
@@ -61,13 +62,16 @@ struct DeveloperView: View {
             "ARKit \(session.trackingStatus)",
             "map \(details.mapQuality), \(details.points.count) points",
             "in view \(details.pointsInView), planes \(details.planes)",
-            "aimed at \(session.target.rawValue)",
+            "aimed at \(session.target.rawValue), phone \(details.temperature)",
         ]
         if let distance = details.distance, let angle = details.angle {
             lines.append(String(format: "phone %.0f cm, %.0f°", distance * 100, angle))
         }
         if let correction = details.correction {
             lines.append(String(format: "ARKit moved %.1f mm", correction * 1000))
+        }
+        if session.pageLook.covered != nil {
+            lines.append(String(format: "hand covers %.0f%%", session.pageLook.coveredShare * 100))
         }
         if session.mode == .paper {
             lines += pageNumbers

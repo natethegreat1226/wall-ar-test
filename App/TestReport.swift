@@ -14,6 +14,10 @@ struct TestReport {
         var angle: Float?
         /// How far ARKit has moved the picture since it was placed.
         var correction: Float?
+        /// How warm the phone is. A hot phone slows down.
+        var temperature: String?
+        /// The share of the page or picture that a hand covers, from 0 to 1.
+        var covered: Float?
         /// Only in paper mode, once the page is found.
         var page: PageSample?
     }
@@ -59,7 +63,7 @@ struct TestReport {
 
     func text(device: String, picture: String) -> String {
         var lines = [
-            "WALL AR TEST REPORT, version 2",
+            "WALL AR TEST REPORT, version 3",
             "device: \(device)",
             "picture: \(picture)",
             "length: \(Int(samples.last?.time ?? 0)) s",
@@ -67,6 +71,7 @@ struct TestReport {
             "drift checks: \(driftSummary)",
             "biggest correction by ARKit: \(largestCorrection)",
             "page: \(pageSummary)",
+            "phone: \(samples.last?.temperature ?? "unknown")",
             "",
             "EVENTS (seconds from the start)",
         ]
@@ -74,7 +79,7 @@ struct TestReport {
         lines += [
             "",
             "TIMELINE: sec, tracking, aimed at, points, distance cm, angle, correction cm"
-                + " | page, edges seen, shift mm, off px, ms",
+                + " | hand % | page, edges seen, shift mm, off px, ms",
         ]
         lines += recentSamples.map(timelineLine)
         return lines.joined(separator: "\n")
@@ -88,7 +93,7 @@ struct TestReport {
     /// Everything that was recorded, as a JSON file.
     func data(device: String, picture: String, roomPoints: [Vector], phonePath: [Vector]) -> Data? {
         struct File: Encodable {
-            var version = 2
+            var version = 3
             var device: String
             var picture: String
             var samples: [Sample]
@@ -161,11 +166,12 @@ struct TestReport {
             sample.angle.map { String(format: "%.0f", $0) } ?? "-",
             sample.correction.map(centimetres) ?? "-",
         ]
+        let hand = sample.covered.map { String(format: " | hand %.0f%%", $0 * 100) } ?? ""
         let page = sample.page.map {
             String(format: " | %@, %.0f%%, %.1f, %.1f, %.0f",
                    $0.status, $0.edgesVisible * 100, $0.shift * 1000, $0.mismatch, $0.milliseconds)
         }
-        return columns.joined(separator: ", ") + (page ?? "")
+        return columns.joined(separator: ", ") + hand + (page ?? "")
     }
 
     private func seconds(_ time: TimeInterval) -> String {

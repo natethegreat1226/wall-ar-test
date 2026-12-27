@@ -22,28 +22,6 @@ let truth = Page(
     width: pageWidth, height: pageHeight
 )
 
-/// Makes a camera that draws the page exactly where the known corners are.
-/// It is only right for points on the page itself, because the recording's
-/// lens isn't known well enough to rebuild the real camera.
-func camera(matrix m: [Float], focalLength: Float) -> CameraView {
-    let center = Pixel(Float(width) / 2, Float(height) / 2)
-    func column(_ i: Int) -> Vector {
-        Vector((m[i] - center.x * m[6 + i]) / focalLength, (m[3 + i] - center.y * m[6 + i]) / focalLength, m[6 + i])
-    }
-    let scale = 2 / (length(column(0)) + length(column(1)))
-    let (x, y, shift) = (column(0) * scale, column(1) * scale, column(2) * scale)
-    let z = cross(x, y)
-
-    // The camera's position is where x, y and z times it cancel the shift out.
-    let size = dot(z, cross(x, y))
-    let position = -Vector(dot(shift, cross(y, z)), dot(shift, cross(z, x)), dot(shift, cross(x, y))) / size
-    return CameraView(
-        position: position,
-        right: Vector(x.x, y.x, z.x), down: Vector(x.y, y.y, z.y), forward: Vector(x.z, y.z, z.z),
-        focalLength: Pixel(focalLength, focalLength), opticalCenter: center
-    )
-}
-
 var tracker = PageTracker()
 var errors: [Float] = []
 var times: [Double] = []
@@ -56,7 +34,10 @@ for (index, line) in cornerLines.enumerated() {
 
     // The last number is the focal length, the ninth is unused.
     let corners = (0..<4).map { Pixel(numbers[$0 * 2], numbers[$0 * 2 + 1]) }
-    let view = camera(matrix: homography(to: corners), focalLength: numbers[9])
+    let view = CameraView(
+        drawing: truth, at: corners, focalLength: numbers[9],
+        opticalCenter: Pixel(Float(width) / 2, Float(height) / 2)
+    )
 
     frames.withUnsafeBytes { bytes in
         let start = bytes.baseAddress!.assumingMemoryBound(to: UInt8.self) + index * width * height
@@ -88,25 +69,6 @@ for (index, line) in cornerLines.enumerated() {
         print(String(format: "%3d  %5.1f mm  %@  sides %@  size %.1f x %.1f  shift %.1f", index, errors.last!,
                      tracker.status.rawValue, sides, page.width * 1000, page.height * 1000, tracker.lastShift * 1000))
     }
-}
-
-/// The matrix that maps the flat page (in metres) to four pixels.
-func homography(to pixels: [Pixel]) -> [Float] {
-    var rows: [[Double]] = []
-    for (corner, pixel) in zip(truth.corners, pixels) {
-        let (x, y, u, v) = (Double(corner.x), Double(corner.y), Double(pixel.x), Double(pixel.y))
-        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y, u])
-        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y, v])
-    }
-    for column in 0..<8 {
-        let pivot = (column..<8).max { abs(rows[$0][column]) < abs(rows[$1][column]) }!
-        rows.swapAt(column, pivot)
-        for row in 0..<8 where row != column {
-            let factor = rows[row][column] / rows[column][column]
-            for i in column...8 { rows[row][i] -= factor * rows[column][i] }
-        }
-    }
-    return (0..<8).map { Float(rows[$0][8] / rows[$0][$0]) } + [1]
 }
 
 let sorted = errors.sorted()

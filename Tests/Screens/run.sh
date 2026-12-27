@@ -1,0 +1,24 @@
+#!/bin/bash
+# Takes pictures of the app's screens in the iPhone simulator, and prints them
+# in the build log as text (base64). Needs a Mac with Xcode, after "xcodegen generate".
+set -e
+cd "$(dirname "$0")/../.."
+
+phone=$(xcrun simctl list devices available | grep -m1 -E "iPhone 1[67] \(" | grep -oE "[0-9A-F-]{36}")
+xcrun simctl boot "$phone" || true
+
+xcodebuild build -project WallARTest.xcodeproj -scheme Screens -destination "id=$phone" \
+  -derivedDataPath build-screens CODE_SIGNING_ALLOWED=NO > screens.log 2>&1 \
+  || { grep -E "error:" screens.log | sort -u; exit 1; }
+
+xcrun simctl bootstatus "$phone" > /dev/null
+xcrun simctl install "$phone" build-screens/Build/Products/Debug-iphonesimulator/Screens.app
+
+for screen in wall paper "wall adjust" style developer; do
+  xcrun simctl launch --terminate-running-process "$phone" com.traceoverlay.screens $screen > /dev/null
+  sleep 4
+  xcrun simctl io "$phone" screenshot screen.png > /dev/null 2>&1
+  sips -s format jpeg -s formatOptions 60 --resampleHeight 1100 screen.png --out screen.jpg > /dev/null
+  echo "SCREEN $screen"
+  base64 -b 3000 -i screen.jpg | sed 's/^/PICTURE /'
+done

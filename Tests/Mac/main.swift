@@ -1,0 +1,185 @@
+// Checks the parts that need Apple's own libraries, on a Mac without a camera:
+// how the picture and the hand mask are drawn, and finding a page with Vision.
+// The build runs it (see Tests/Mac/run.sh).
+
+import CoreVideo
+import Foundation
+import Metal
+import RealityKit
+
+var failures = 0
+
+func check(_ passed: Bool, _ name: String) {
+    print(passed ? "ok    \(name)" : "FAIL  \(name)")
+    if !passed { failures += 1 }
+}
+
+// MARK: - Drawing the picture
+
+/// Draws a scene into memory, so that its colours can be measured.
+@MainActor
+final class Studio {
+    private let size = 200
+    private let renderer: RealityRenderer
+    private let texture: MTLTexture
+
+    init(showing entity: Entity) throws {
+        renderer = try RealityRenderer()
+        let camera = PerspectiveCamera()
+        camera.position = [0, 0, 1]
+        camera.camera.fieldOfViewInDegrees = 53.13 // One metre is as high as the picture.
+        renderer.entities.append(entity)
+        renderer.entities.append(camera)
+        renderer.activeCamera = camera
+        renderer.cameraSettings.colorBackground = .color(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+
+        let description = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm_srgb, width: size, height: size, mipmapped: false
+        )
+        description.usage = [.renderTarget, .shaderRead]
+        description.storageMode = .shared
+        texture = MTLCreateSystemDefaultDevice()!.makeTexture(descriptor: description)!
+    }
+
+    /// Red, green and blue at a place between 0 and 1, from the top left.
+    func color(x: Double, y: Double) throws -> SIMD3<Int> {
+        for _ in 0..<3 {
+            var isDone = false
+            let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture))
+            try renderer.updateAndRender(deltaTime: 0.1, cameraOutput: output, onComplete: { _ in
+                DispatchQueue.main.async { isDone = true }
+            })
+            let limit = Date().addingTimeInterval(5)
+            while !isDone && Date() < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+        }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let region = MTLRegionMake2D(Int(x * Double(size)), Int(y * Double(size)), 1, 1)
+        texture.getBytes(&pixel, bytesPerRow: size * 4, from: region, mipmapLevel: 0)
+        return SIMD3(Int(pixel[2]), Int(pixel[1]), Int(pixel[0]))
+    }
+}
+
+/// The left half is solid red. The right half is see-through.
+func halfRedImage() -> CGImage {
+    let context = CGContext(
+        data: nil, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 128, height: 256))
+    return context.makeImage()!
+}
+
+/// Covers the upper or the lower half of the page.
+func halfMask(coversTop: Bool) -> MaskPicture {
+    MaskPicture(
+        isCovered: (0..<HandMask.rows * HandMask.columns).map {
+            ($0 / HandMask.columns < HandMask.rows / 2) == coversTop
+        },
+        pageWidth: 0.8, pageHeight: 0.8,
+        layout: PictureLayout(), pictureSize: (0.8, 0.8)
+    )
+}
+
+func testDrawing() throws {
+    let picture = PictureEntity()
+    picture.show(halfRedImage(), size: [0.8, 0.8], opacity: 1)
+    let studio = try Studio(showing: picture.entity)
+
+    let solid = try studio.color(x: 0.3, y: 0.3)
+    check(solid.x > 180 && solid.z < 90, "draw: the solid part shows, \(solid)")
+    let clear = try studio.color(x: 0.7, y: 0.3)
+    check(clear.x < 60 && clear.z > 180, "draw: the see-through part is see-through, \(clear)")
+
+    picture.show(halfRedImage(), size: [0.8, 0.8], opacity: 0.5)
+    let half = try studio.color(x: 0.3, y: 0.3)
+    check(half.x > 60 && half.z > 60, "draw: opacity mixes with the background, \(half)")
+
+    picture.show(halfRedImage(), size: [0.8, 0.8], opacity: 1)
+    picture.applyMask(halfMask(coversTop: true))
+    let top = try studio.color(x: 0.3, y: 0.3)
+    let bottom = try studio.color(x: 0.3, y: 0.7)
+    check(top.x < 60 && top.z > 180, "mask: the covered part is hidden, \(top)")
+    check(bottom.x > 180 && bottom.z < 90, "mask: the rest shows, \(bottom)")
+    let clearBottom = try studio.color(x: 0.7, y: 0.7)
+    check(clearBottom.x < 60 && clearBottom.z > 180, "mask: see-through parts stay see-through, \(clearBottom)")
+
+    picture.applyMask(halfMask(coversTop: false))
+    let newTop = try studio.color(x: 0.3, y: 0.3)
+    let newBottom = try studio.color(x: 0.3, y: 0.7)
+    check(newTop.x > 180 && newBottom.x < 60, "mask: a new mask replaces the old one, \(newTop) \(newBottom)")
+
+    picture.applyMask(nil)
+    let restored = try studio.color(x: 0.3, y: 0.7)
+    check(restored.x > 180, "mask: removing it shows everything again, \(restored)")
+}
+
+// MARK: - Finding a page
+
+/// Puts a grey picture in the format of the iPhone's camera.
+func cameraPicture(_ gray: [UInt8]) -> CVPixelBuffer {
+    var buffer: CVPixelBuffer?
+    CVPixelBufferCreate(
+        nil, imageWidth, imageHeight, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+        [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer
+    )
+    let picture = buffer!
+    CVPixelBufferLockBaseAddress(picture, [])
+    let brightness = CVPixelBufferGetBaseAddressOfPlane(picture, 0)!
+    for row in 0..<imageHeight {
+        gray.withUnsafeBytes {
+            _ = memcpy(
+                brightness + row * CVPixelBufferGetBytesPerRowOfPlane(picture, 0),
+                $0.baseAddress! + row * imageWidth, imageWidth
+            )
+        }
+    }
+    memset(
+        CVPixelBufferGetBaseAddressOfPlane(picture, 1)!, 128,
+        CVPixelBufferGetBytesPerRowOfPlane(picture, 1) * imageHeight / 2
+    )
+    CVPixelBufferUnlockBaseAddress(picture, [])
+    return picture
+}
+
+func testFindingPage() async {
+    let truth = pageOnDesk(turn: 8)
+    let worker = PageWorker()
+    let camera = camera(angleAround: 0, height: 0.45, distance: 0.3).onItsSide
+    let desk = PicturePose(
+        surfacePoint: .zero, surfaceNormal: Vector(0, 1, 0),
+        cameraPosition: camera.position, cameraUp: camera.position * -1 + Vector(0, 0.6, 0)
+    )
+    let picture = cameraPicture(film(truth, camera))
+    print("      Vision found \(PageDetector().findCorners(in: picture).count) shapes")
+
+    let found = await worker.look(.init(
+        picture: picture, camera: camera, time: 0, job: .find(on: desk), findsHands: true
+    ))
+    let distance = found.page.map { $0.largestCornerDistance(to: truth) * 1000 } ?? .infinity
+    check(distance < 3, "page: found, \(distance) mm off, \(Int(found.milliseconds)) ms")
+
+    let followed = await worker.look(.init(
+        picture: picture, camera: camera, time: 0.1, job: .follow, findsHands: true
+    ))
+    check(followed.status == .following, "page: followed, \(Int(followed.milliseconds)) ms")
+    check(followed.coveredShare < 0.01, "page: no hand where there is none")
+
+    let handPicture = cameraPicture(film(truth, camera, handWidth: 0.08, handBrightness: 80))
+    let covered = await worker.look(.init(
+        picture: handPicture, camera: camera, time: 0.2, job: .follow, findsHands: true
+    ))
+    check(covered.coveredShare > 0.1, "page: the arm covers \(Int(covered.coveredShare * 100))%")
+    check(covered.status == .following, "page: still followed under the arm")
+}
+
+do {
+    try testDrawing()
+} catch {
+    check(false, "draw: \(error)")
+}
+await testFindingPage()
+exit(failures == 0 ? 0 : 1)

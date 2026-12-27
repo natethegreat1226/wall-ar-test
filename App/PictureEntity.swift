@@ -1,29 +1,91 @@
+import CoreGraphics
+import Foundation
 import RealityKit
 
-/// The flat picture in the 3D scene.
+/// The flat picture in the 3D scene, with a hole where a hand covers it.
 @MainActor
 final class PictureEntity {
     let entity = ModelEntity()
 
     private var texture: TextureResource?
-    private var textureName: ObjectIdentifier?
+    private var shownImage: CGImage?
+    private var maskTexture: TextureResource?
+    private var maskSize = CGSize.zero
+    private var size = SIMD2<Float>.zero
+    private var opacity: Float = 1
 
-    func update(picture: TestPicture, width: Float, height: Float, opacity: Float) {
+    func show(_ image: CGImage, size newSize: SIMD2<Float>, opacity newOpacity: Float) {
         // Loading a picture is slow, so it's only done when the picture changes.
-        let name = ObjectIdentifier(picture.image)
-        if textureName != name {
-            texture = try? TextureResource.generate(from: picture.image, options: .init(semantic: .color))
-            textureName = name
+        if image !== shownImage {
+            texture = try? TextureResource.generate(from: image, options: .init(semantic: .color))
+            shownImage = image
+        }
+        opacity = newOpacity
+        if newSize != size || entity.model == nil {
+            size = newSize
+            entity.model = ModelComponent(
+                mesh: .generatePlane(width: size.x, height: size.y),
+                materials: []
+            )
+        }
+        updateMaterial()
+    }
+
+    /// Hides the parts of the picture that a hand is in front of. Nil shows it all.
+    func applyMask(_ mask: MaskPicture?) {
+        guard let image = mask?.image else {
+            if maskTexture != nil {
+                maskTexture = nil
+                updateMaterial()
+            }
+            return
         }
 
+        let newMaskSize = CGSize(width: image.width, height: image.height)
+        let options = TextureResource.CreateOptions(semantic: .raw, mipmapsMode: .none)
+        if let maskTexture, maskSize == newMaskSize {
+            // The material keeps using the same texture, with new contents.
+            try? maskTexture.replace(withImage: image, options: options)
+        } else {
+            maskTexture = try? TextureResource.generate(from: image, options: options)
+            maskSize = newMaskSize
+            updateMaterial()
+        }
+    }
+
+    private func updateMaterial() {
         var material = UnlitMaterial()
         if let texture {
             material.color = .init(tint: .white, texture: .init(texture))
         }
-        material.blending = .transparent(opacity: .init(floatLiteral: opacity))
-        entity.model = ModelComponent(
-            mesh: .generatePlane(width: width, height: height),
-            materials: [material]
+        material.blending = .transparent(
+            opacity: .init(scale: opacity, texture: maskTexture.map { .init($0) })
+        )
+        entity.model?.materials = [material]
+    }
+}
+
+private extension MaskPicture {
+    /// The same value in all four channels, so it doesn't matter which one is read.
+    var image: CGImage? {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(pixels.count * 4)
+        for value in pixels {
+            bytes += [value, value, value, value]
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(
+            width: Self.width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: Self.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
         )
     }
 }

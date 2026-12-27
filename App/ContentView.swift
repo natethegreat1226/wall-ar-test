@@ -1,16 +1,25 @@
 import PhotosUI
-import RealityKit
 import SwiftUI
 
 /// The whole screen: the camera, a crosshair, and the controls at the bottom.
 struct ContentView: View {
+    /// The panels that can be opened above the bottom row, one at a time.
+    enum Panel {
+        case style, adjust, developer
+    }
+
     @StateObject private var session = PictureSession()
     @State private var chosenPhoto: PhotosPickerItem?
-    @State private var showsAdjustments = false
+    @State private var openPanel: Panel?
+
+    /// The screen tests open a panel right away.
+    init(openPanel: Panel? = nil) {
+        _openPanel = State(initialValue: openPanel)
+    }
 
     var body: some View {
         ZStack {
-            CameraScreen(arView: session.arView)
+            CameraScreen(view: session.cameraView)
                 .ignoresSafeArea()
 
             Crosshair(isOnSurface: session.isPlaced || session.target != .nothing)
@@ -18,7 +27,12 @@ struct ContentView: View {
 
             VStack(spacing: 0) {
                 statusBar
-                Spacer()
+                HStack {
+                    Spacer()
+                    SideButtons(session: session)
+                }
+                .padding(.trailing, 8)
+                .frame(maxHeight: .infinity)
                 controls
             }
         }
@@ -28,6 +42,9 @@ struct ContentView: View {
         .onChange(of: chosenPhoto) { _, photo in
             Task { await load(photo) }
         }
+        .onChange(of: openPanel, initial: true) { _, panel in
+            session.showsDeveloperMarks = panel == .developer
+        }
     }
 
     // MARK: - Top
@@ -36,7 +53,7 @@ struct ContentView: View {
         VStack(spacing: 4) {
             Text(session.cameraIsBlocked ? "Camera is blocked" : session.trackingStatus)
                 .font(.headline)
-            Text(instruction)
+            Text(session.notice ?? instruction)
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
         }
@@ -49,8 +66,14 @@ struct ContentView: View {
         if session.cameraIsBlocked {
             return "Allow the camera in Settings, under Wall AR Test."
         }
+        if session.isOpeningWall {
+            return "Stand where you stood before and point the phone at the same wall."
+        }
+        if session.trackingStatus == "Too few details" {
+            return "The wall is too plain. Put up a few strips of tape or make some pencil marks."
+        }
         if let drift = session.lastDrift {
-            return String(format: "%.1f cm away from the green dot", drift * 100)
+            return String(format: "%.1f cm away from the green dot. Realign moves the picture back.", drift * 100)
         }
         if session.isSpotMarked {
             return "Move around, aim at the same detail again, then tap Check drift."
@@ -60,7 +83,9 @@ struct ContentView: View {
 
     private var wallInstruction: String {
         if session.isPlaced {
-            return "Placed. To measure drift, aim at a small detail and tap Mark spot."
+            return session.isLocked
+                ? "Locked. Your fingers won't move the picture."
+                : "Drag, pinch and turn the picture with your fingers."
         }
         switch session.target {
         case .nothing: return "Aim at the wall and step slowly to the side."
@@ -100,24 +125,29 @@ struct ContentView: View {
 
             HStack {
                 placeButton
-                Button("Mark spot") { session.markSpot() }
-                    .disabled(!session.isPlaced)
-                Button("Check drift") { session.checkDrift() }
-                    .disabled(!session.isSpotMarked)
+                if session.isSpotMarked {
+                    Button("Check drift") { session.checkDrift() }
+                    Button("Realign") { session.realign() }
+                } else {
+                    Button("Mark spot") { session.markSpot() }
+                        .disabled(!session.isPlaced)
+                }
             }
             .buttonStyle(.borderedProminent)
 
-            if showsAdjustments { adjustments }
-            if session.showsDeveloperView { DeveloperView(session: session) }
+            switch openPanel {
+            case .style: StylePanel(session: session)
+            case .adjust: AdjustPanel(session: session)
+            case .developer: DeveloperView(session: session)
+            case nil: EmptyView()
+            }
 
             HStack {
                 PhotosPicker("Photo", selection: $chosenPhoto, matching: .images)
                 Button("Grid") { session.use(.grid) }
-                Button("Adjust") { showsAdjustments.toggle() }
-                    .tint(showsAdjustments ? .green : nil)
-                Button("Developer") { session.showsDeveloperView.toggle() }
-                    .tint(session.showsDeveloperView ? .green : nil)
-                Button("Restart") { session.startOver() }
+                panelButton("Style", opens: .style)
+                panelButton("Adjust", opens: .adjust)
+                panelButton("Developer", opens: .developer)
             }
             .buttonStyle(.bordered)
             .font(.subheadline)
@@ -132,43 +162,20 @@ struct ContentView: View {
     private var placeButton: some View {
         if session.mode == .wall {
             Button(session.isPlaced ? "Move here" : "Place here") { session.placeOnWall() }
-                .disabled(session.target == .nothing)
+                .disabled(session.target == .nothing || session.isLocked)
         } else if session.isFindingPage {
             Button("Stop") { session.stopFindingPage() }
         } else {
             Button(session.isPlaced ? "Find again" : "Find page") { session.findPage() }
+                .disabled(session.isLocked)
         }
     }
 
-    private var adjustments: some View {
-        VStack(spacing: 6) {
-            if session.mode == .wall {
-                LabeledSlider(
-                    label: "Width \(Int((session.wallWidth * 100).rounded())) cm",
-                    value: $session.wallWidth,
-                    range: 0.1...3
-                )
-            } else {
-                LabeledSlider(
-                    label: "Fill \(Int((session.paperFill * 100).rounded()))%",
-                    value: $session.paperFill,
-                    range: 0.2...1
-                )
-            }
-            LabeledSlider(
-                label: "Opacity \(Int((session.opacity * 100).rounded()))%",
-                value: $session.opacity,
-                range: 0.1...1
-            )
-            HStack {
-                Toggle("Turn", isOn: $session.isTurned)
-                if PictureSession.canShowPeopleInFront {
-                    Toggle("Hand in front", isOn: $session.showsPeopleInFront)
-                }
-            }
-            .toggleStyle(.button)
-            .font(.subheadline)
+    private func panelButton(_ title: String, opens panel: Panel) -> some View {
+        Button(title) {
+            openPanel = openPanel == panel ? nil : panel
         }
+        .tint(openPanel == panel ? .green : nil)
     }
 
     // MARK: - Actions
@@ -186,10 +193,10 @@ struct ContentView: View {
 
 /// Puts the AR camera view inside SwiftUI.
 private struct CameraScreen: UIViewRepresentable {
-    let arView: ARView
+    let view: UIView
 
-    func makeUIView(context: Context) -> ARView { arView }
-    func updateUIView(_ view: ARView, context: Context) {}
+    func makeUIView(context: Context) -> UIView { view }
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 /// Thin lines, so a small detail stays visible underneath.
@@ -204,21 +211,5 @@ private struct Crosshair: View {
         .foregroundStyle(isOnSurface ? .green : .white)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
-    }
-}
-
-private struct LabeledSlider: View {
-    let label: String
-    @Binding var value: Float
-    let range: ClosedRange<Float>
-
-    var body: some View {
-        HStack {
-            Text(label)
-                .font(.subheadline)
-                .monospacedDigit()
-                .frame(width: 120, alignment: .leading)
-            Slider(value: $value, in: range)
-        }
     }
 }

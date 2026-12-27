@@ -1,7 +1,7 @@
 // Draws a page in a make-believe room, films it from different places, and
 // checks that PageTracker finds it, measures it and follows it.
 // Run from the repository folder:
-//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageTracker}.swift Tests/Page/main.swift -o /tmp/page && /tmp/page
+//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageTracker}.swift Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o /tmp/page && /tmp/page
 
 import Foundation
 
@@ -10,71 +10,6 @@ var failures = 0
 func check(_ passed: Bool, _ name: String) {
     print(passed ? "ok    \(name)" : "FAIL  \(name)")
     if !passed { failures += 1 }
-}
-
-let imageWidth = 1920
-let imageHeight = 1440
-
-/// A phone looking at the middle of the desk.
-func camera(angleAround: Float, height: Float, distance: Float) -> CameraView {
-    let radians = Double(angleAround) * .pi / 180
-    let position = Vector(distance * Float(sin(radians)), height, distance * Float(cos(radians)))
-    let forward = normalized(-position)
-    let right = normalized(cross(forward, Vector(0, 1, 0)))
-    return CameraView(
-        position: position, right: right, down: cross(forward, right), forward: forward,
-        focalLength: Pixel(1450, 1450), opticalCenter: Pixel(960, 720)
-    )
-}
-
-/// A page lying on the desk (height 0), turned by `turn` degrees.
-func pageOnDesk(x: Float = 0, z: Float = 0, turn: Float = 0) -> Page {
-    let radians = Double(turn) * .pi / 180
-    let up = Vector(Float(sin(radians)), 0, -Float(cos(radians)))
-    let normal = Vector(0, 1, 0)
-    return Page(
-        pose: PicturePose(center: Vector(x, 0, z), right: cross(up, normal), up: up, normal: normal),
-        width: 0.216, height: 0.263
-    )
-}
-
-/// A quick source of camera noise that is the same in every run.
-struct Noise {
-    private var state: UInt32 = 1
-
-    mutating func next() -> Float {
-        state = state &* 1_664_525 &+ 1_013_904_223
-        return Float((state >> 24) % 9) - 4
-    }
-}
-
-var noise = Noise()
-
-/// Films the page. `hand` is a strip that covers the page from the lower right.
-func film(_ page: Page, _ camera: CameraView, handWidth: Float = 0) -> [UInt8] {
-    var pixels = [UInt8](repeating: 0, count: imageWidth * imageHeight)
-    for y in 0..<imageHeight {
-        for x in 0..<imageWidth {
-            let direction = camera.direction(through: Pixel(Float(x), Float(y)))
-            var brightness: Float = 40
-            if let spot = page.pose.spot(alongRayFrom: camera.position, direction: direction) {
-                // A wood-like desk, and paper with a few drawn lines.
-                brightness = 85 + 12 * Float(sin(Double(spot.right * 160 + spot.up * 15)))
-                if abs(spot.right) < page.width / 2, abs(spot.up) < page.height / 2 {
-                    brightness = 205
-                    let ringDistance = abs((spot.right * spot.right + spot.up * spot.up).squareRoot() - 0.06)
-                    if ringDistance < 0.0008 { brightness = 60 }
-                }
-                // The arm runs from the lower right corner to the middle.
-                let alongArm = (spot.right - spot.up) * 0.7071
-                let acrossArm = (spot.right + spot.up) * 0.7071
-                if handWidth > 0, alongArm > -0.02, abs(acrossArm) < handWidth / 2 { brightness = 150 }
-            }
-            brightness += noise.next()
-            pixels[y * imageWidth + x] = UInt8(max(0, min(255, brightness)))
-        }
-    }
-    return pixels
 }
 
 func withImage<T>(_ pixels: [UInt8], _ action: (GrayImage) -> T) -> T {

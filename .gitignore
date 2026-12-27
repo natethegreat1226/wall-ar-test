@@ -4,3 +4,6 @@ Payload/
 *.xcodeproj
 *.ipa
 .DS_Store
+build-screens/
+*.log
+screen.*

@@ -52,6 +52,8 @@ struct PageTracker {
         /// mean that the paper was moved.
         static let smallShift: Float = 0.004
         static let smoothing: Float = 0.3
+        /// Corrections below this are left alone, so the picture never trembles.
+        static let tinyShift: Float = 0.0005
         static let mismatch: Float = 2.0
         static let looksBeforeMoving = 3
         static let mostViews = 12
@@ -134,7 +136,9 @@ struct PageTracker {
 
         if lastShift < Limits.smallShift {
             nearbyProposal = nil
-            self.page = blend(page, towards: solution.page)
+            if lastShift > Limits.tinyShift {
+                self.page = blend(page, towards: solution.page)
+            }
             collect(view)
         } else if sides.filter(\.isGood).count >= 2 {
             consider(solution.page, as: \.nearbyProposal)

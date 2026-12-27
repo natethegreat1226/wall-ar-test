@@ -1,0 +1,9 @@
+#!/bin/bash
+# Runs all tests that work without a Mac. Needs the Swift compiler.
+cd "$(dirname "$0")/.."
+core=$(echo App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageTracker,HandMask,PictureLayout,TestReport}.swift)
+folder=$(mktemp -d)
+swiftc -O -swift-version 5 $core Tests/Logic/main.swift -o "$folder/logic" && "$folder/logic" &
+swiftc -O -swift-version 5 $core Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o "$folder/page" && "$folder/page" &
+swiftc -O -swift-version 5 App/PictureFilter.swift Tests/Filters/main.swift -o "$folder/filters" && "$folder/filters" &
+wait

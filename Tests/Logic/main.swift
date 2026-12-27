@@ -1,6 +1,6 @@
 // Checks the parts that don't need an iPhone: the placing maths and the report.
 // Run from the repository folder:
-//   swiftc App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageTracker,TestReport}.swift Tests/Logic/main.swift -o /tmp/logic && /tmp/logic
+//   swiftc App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageTracker,HandMask,PictureLayout,TestReport}.swift Tests/Logic/main.swift -o /tmp/logic && /tmp/logic
 
 import Foundation
 
@@ -76,5 +76,27 @@ check(pageText.contains("| holding, 40%, 1.2, 0.8, 12"), "report: page numbers i
 check(pageText.contains("covered 100% of the time"), "report: page summary")
 check(abs(report.recentMovement(seconds: 30).last! - 1.2) < 0.01, "report: graph uses the page")
 check(report.data(device: "d", picture: "p", roomPoints: [viewer], phonePath: [viewer]) != nil, "report: data file")
+
+// The picture's place on the page, and the hand mask carried over to it.
+let letter = Page(pose: wall, width: 0.216, height: 0.279)
+var layout = PictureLayout()
+check(abs(layout.size(shape: 2, page: letter).height - 0.279) < 0.001, "layout: a tall picture fits the page's height")
+layout.quarterTurn()
+check(abs(layout.size(shape: 2, page: letter).height - 0.216) < 0.001, "layout: a turned picture fits the page's width")
+for _ in 0..<3 { layout.quarterTurn() }
+check(abs(layout.rotation) < 0.001, "layout: four quarter turns end where they began")
+
+// Cover the page's right quarter.
+let rightQuarter = (0..<HandMask.rows * HandMask.columns).map { $0 % HandMask.columns >= HandMask.columns * 3 / 4 }
+func maskValue(_ layout: PictureLayout, x: Float, y: Float) -> UInt8 {
+    let mask = MaskPicture(isCovered: rightQuarter, pageWidth: 0.2, pageHeight: 0.2, layout: layout, pictureSize: (0.2, 0.2))
+    return mask.pixels[Int(y * Float(mask.height - 1)) * MaskPicture.width + Int(x * Float(MaskPicture.width - 1))]
+}
+check(maskValue(PictureLayout(), x: 0.9, y: 0.5) == 0, "mask: hides the picture under the hand")
+check(maskValue(PictureLayout(), x: 0.5, y: 0.5) == 255, "mask: shows the rest")
+check(maskValue(PictureLayout(right: 0.05), x: 0.7, y: 0.5) == 0, "mask: follows a moved picture")
+// Turned counter-clockwise, the picture's lower edge lies on the page's right side.
+check(maskValue(PictureLayout(rotation: .pi / 2), x: 0.5, y: 0.95) == 0, "mask: follows a turned picture")
+check(maskValue(PictureLayout(rotation: .pi / 2), x: 0.95, y: 0.5) == 255, "mask: a turned picture shows elsewhere")
 
 exit(failures == 0 ? 0 : 1)
