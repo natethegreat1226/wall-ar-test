@@ -55,14 +55,14 @@ struct SmallScanGuide: View {
         Button(action: onTap) {
             VStack(spacing: 0) {
                 ScanDrawing(state: model.state, phone: model.phone, scale: 0.62)
-                    .frame(width: 180, height: 112)
+                    .frame(width: 196, height: 100)
                 Text("\(model.state.doneZones.count) of \(PageScan.Zone.allCases.count) saved")
                     .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.yellow)
             }
             .padding(6)
-            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Views of the page, \(model.state.doneZones.count) of 4 saved")
@@ -84,7 +84,8 @@ private struct ScanDrawing: View {
         let height: CGFloat
 
         init(in size: CGSize, scale: CGFloat) {
-            width = min(size.width * 0.36, 135 * scale)
+            // The labels at the sides need their room, also in the small drawing.
+            width = min(size.width / 2 - 34, 135 * scale)
             depth = width * 0.3
             height = width * 0.68
             middle = CGPoint(x: size.width / 2, y: height + 16 * scale)

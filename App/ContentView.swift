@@ -150,7 +150,7 @@ struct ContentView: View {
             if look.status == .holding {
                 return look.handShare > 0.02
                     ? "The page is covered. The picture stays where it was."
-                    : "The page's edges are hard to see. If the picture is off, tap Find page again."
+                    : "Lay the paper flat and keep it in view. The picture finds it again."
             }
             if session.isScanning {
                 return look.scan.isAtOpenZone

@@ -55,6 +55,8 @@ struct PageTracker {
     private var movingUntil = -Double.infinity
     /// How fast the paper is being pushed, per second.
     private var speed = Shift()
+    /// When a push was last seen, also a single time.
+    private var pushSeen = -Double.infinity
     /// When the page was last seen clearly.
     private var lastSeen = -Double.infinity
     private var lastSearch = -Double.infinity
@@ -155,7 +157,9 @@ struct PageTracker {
         let interval = foundProposal == nil && searchesInVain > 5
             ? Limits.slowSearchInterval : Limits.searchInterval
         let isMoving = time < movingUntil
-        guard let page, isMoving || time - lastSearch >= interval else { return false }
+        // A push was just seen, so finding the paper further on is no surprise.
+        let isPushed = isMoving || time - pushSeen < Limits.pushEnds
+        guard let page, isPushed || time - lastSearch >= interval else { return false }
         lastSearch = time
         searchesInVain += 1
 
@@ -178,13 +182,16 @@ struct PageTracker {
         else { return false } // One bad picture doesn't undo what was seen before.
 
         // A page that is still being pushed is a bit further on in every look.
-        guard let earlier = foundProposal, time - earlier.firstSeen < 2,
-              earlier.page.largestCornerDistance(to: found.page) < 0.08
-        else {
-            foundProposal = Proposal(page: found.page, firstSeen: time, count: 1)
-            return false
+        let earlier: Proposal
+        if let proposal = foundProposal, time - proposal.firstSeen < 2,
+           proposal.page.largestCornerDistance(to: found.page) < 0.08 {
+            earlier = proposal
+            foundProposal?.page = found.page
+        } else {
+            earlier = Proposal(page: found.page, firstSeen: time, count: 1)
+            foundProposal = earlier
+            guard isPushed else { return false }
         }
-        foundProposal?.page = found.page
 
         // Two sheets can't lie on top of each other, so this must be ours.
         let distance = length(found.page.pose.center - page.pose.center)
@@ -307,6 +314,7 @@ struct PageTracker {
             return true
         }
         guard lastShift >= Limits.push else { return false }
+        pushSeen = time
 
         // Twice in a row, so that one bad look can't start it.
         if let nearbyProposal, new.largestCornerDistance(to: nearbyProposal.page) < lastShift {
