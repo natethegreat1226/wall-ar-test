@@ -84,7 +84,7 @@ struct PageTracker {
         static let slowSearchInterval = 0.4
         /// A place on the table needs this many edge points, of 160.
         static let pointsToBelieve = 110
-        /// With fewer than this, the page isn't where it was.
+        /// With fewer than this, the page may not be where it was.
         static let pointsWhenGone = 80
         /// Seconds that a place must be seen if it doesn't touch the old one.
         /// It could be another sheet, while an arm covers this one.
@@ -206,14 +206,12 @@ struct PageTracker {
     private mutating func searchTable(image: GrayImage, camera: CameraView, time: Double) -> Bool {
         let interval = foundProposal == nil && searchesInVain > 5
             ? Limits.slowSearchInterval : Limits.searchInterval
-        guard let page, time - lastSearch >= interval,
-              sides.map(\.points.count).reduce(0, +) < Limits.pointsWhenGone
-        else { return false }
+        guard let page, time - lastSearch >= interval else { return false }
         lastSearch = time
         searchesInVain += 1
 
         guard let found = search(from: page, image: image, camera: camera),
-              found.points >= Limits.pointsToBelieve, found.clearSides >= 3,
+              found.points >= max(Limits.pointsToBelieve, visiblePoints + 30), found.clearSides >= 3,
               found.mismatch < Limits.mismatchOfAllSides,
               found.page.largestCornerDistance(to: page) > Limits.search / 2
         else { return false } // One bad picture doesn't undo what was seen before.
@@ -276,11 +274,12 @@ struct PageTracker {
         if usedSides < sides.filter(\.isGood).count, lastShift >= Limits.smallShift {
             status = .holding
             nearbyProposal = nil
+            searchTable(image: image, camera: camera, time: time)
             return
         }
 
         // Two sides that fit can be anything. Look around whether the page is elsewhere.
-        if sides.map(\.points.count).reduce(0, +) < Limits.pointsWhenGone {
+        if visiblePoints < Limits.pointsWhenGone {
             let hasMoved = searchTable(image: image, camera: camera, time: time)
             if hasMoved || foundProposal != nil {
                 status = hasMoved ? .following : .holding
@@ -342,6 +341,9 @@ struct PageTracker {
         }
         return nil
     }
+
+    /// The edge points that were seen in the last picture, of 160.
+    private var visiblePoints: Int { sides.map(\.points.count).reduce(0, +) }
 
     private func mostMismatch(of sides: [EdgeFinder.Side]) -> Float {
         sides.count == 4 && sides.allSatisfy(\.isClear) ? Limits.mismatchOfAllSides : Limits.mismatch
