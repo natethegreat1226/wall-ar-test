@@ -30,10 +30,15 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 statusBar
                 HStack {
+                    if session.isScanning, openPanel != nil {
+                        SmallScanGuide(model: session.scanModel) { openPanel = nil }
+                            .frame(maxHeight: .infinity, alignment: .top)
+                    }
                     Spacer()
                     SideButtons(session: session)
                 }
-                .padding(.trailing, 8)
+                .padding(.top, 8)
+                .padding(.horizontal, 8)
                 .frame(maxHeight: .infinity)
                 controls
             }

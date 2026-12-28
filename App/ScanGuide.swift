@@ -45,9 +45,35 @@ struct ScanGuide: View {
     }
 }
 
+/// The same drawing in small, for a corner of the camera view while a panel
+/// is open. A tap brings the large one back.
+struct SmallScanGuide: View {
+    @ObservedObject var model: ScanModel
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 0) {
+                ScanDrawing(state: model.state, phone: model.phone, scale: 0.62)
+                    .frame(width: 180, height: 112)
+                Text("\(model.state.doneZones.count) of \(PageScan.Zone.allCases.count) saved")
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.yellow)
+            }
+            .padding(6)
+            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Views of the page, \(model.state.doneZones.count) of 4 saved")
+        .accessibilityHint("Closes the panel and shows the large drawing")
+    }
+}
+
 private struct ScanDrawing: View {
     let state: PageScan.State
     let phone: PageScan.Direction?
+    var scale: CGFloat = 1
 
     /// The table is a flat circle seen from the front and a little from above.
     /// The phone moves on a dome over it.
@@ -57,11 +83,11 @@ private struct ScanDrawing: View {
         let depth: CGFloat
         let height: CGFloat
 
-        init(in size: CGSize) {
-            width = min(size.width * 0.36, 135)
+        init(in size: CGSize, scale: CGFloat) {
+            width = min(size.width * 0.36, 135 * scale)
             depth = width * 0.3
             height = width * 0.68
-            middle = CGPoint(x: size.width / 2, y: height + 16)
+            middle = CGPoint(x: size.width / 2, y: height + 16 * scale)
         }
 
         func place(around: Float, down: Float) -> CGPoint {
@@ -92,7 +118,7 @@ private struct ScanDrawing: View {
 
     var body: some View {
         Canvas { context, size in
-            let dome = Dome(in: size)
+            let dome = Dome(in: size, scale: scale)
             drawTable(dome, in: context)
             for zone in PageScan.Zone.allCases {
                 draw(zone, on: dome, in: context)
@@ -112,10 +138,10 @@ private struct ScanDrawing: View {
         // The sheet's lower side faces the front, as on the real table.
         let sheet = Path { path in
             path.addLines([
-                CGPoint(x: dome.middle.x - 15, y: dome.middle.y - 10),
-                CGPoint(x: dome.middle.x + 15, y: dome.middle.y - 10),
-                CGPoint(x: dome.middle.x + 19, y: dome.middle.y + 11),
-                CGPoint(x: dome.middle.x - 19, y: dome.middle.y + 11),
+                CGPoint(x: dome.middle.x - 15 * scale, y: dome.middle.y - 10 * scale),
+                CGPoint(x: dome.middle.x + 15 * scale, y: dome.middle.y - 10 * scale),
+                CGPoint(x: dome.middle.x + 19 * scale, y: dome.middle.y + 11 * scale),
+                CGPoint(x: dome.middle.x - 19 * scale, y: dome.middle.y + 11 * scale),
             ])
             path.closeSubpath()
         }
@@ -138,27 +164,27 @@ private struct ScanDrawing: View {
 
         if zone == .above {
             let middle = dome.place(around: 0, down: 0)
-            let circle = Path(ellipseIn: CGRect(x: middle.x - 12, y: middle.y - 12, width: 24, height: 24))
-            context.fill(circle, with: .color(isDone ? .yellow : .black))
-            context.stroke(circle, with: .color(color), lineWidth: 3)
+            let ring = Path(ellipseIn: circle(around: middle, radius: 12 * scale))
+            context.fill(ring, with: .color(isDone ? .yellow : .black))
+            context.stroke(ring, with: .color(color), lineWidth: 3 * scale)
             if share > 0, !isDone {
-                let ring = Path { path in
+                let part = Path { path in
                     path.addArc(
-                        center: middle, radius: 12, startAngle: .degrees(-90),
+                        center: middle, radius: 12 * scale, startAngle: .degrees(-90),
                         endAngle: .degrees(-90 + 360 * Double(share)), clockwise: false
                     )
                 }
-                context.stroke(ring, with: .color(.yellow), lineWidth: 3)
+                context.stroke(part, with: .color(.yellow), lineWidth: 3 * scale)
             }
             if isDone {
                 context.draw(checkmark(.black), at: middle)
             }
-            context.draw(label(zone), at: CGPoint(x: middle.x + 20, y: middle.y), anchor: .leading)
+            context.draw(label(zone), at: CGPoint(x: middle.x + 20 * scale, y: middle.y), anchor: .leading)
             return
         }
 
         let arc = zone.arc
-        let thick = StrokeStyle(lineWidth: 10, lineCap: .round)
+        let thick = StrokeStyle(lineWidth: 10 * scale, lineCap: .round)
         context.stroke(
             dome.line(from: .init(around: arc.start, down: 90), to: .init(around: arc.end, down: 90)),
             with: .color(color), style: thick
@@ -176,9 +202,9 @@ private struct ScanDrawing: View {
             context.draw(checkmark(.black, size: 8), at: middle)
         }
         switch zone {
-        case .left: context.draw(label(zone), at: CGPoint(x: middle.x - 12, y: middle.y), anchor: .trailing)
-        case .right: context.draw(label(zone), at: CGPoint(x: middle.x + 12, y: middle.y), anchor: .leading)
-        default: context.draw(label(zone), at: CGPoint(x: middle.x, y: middle.y + 15))
+        case .left: context.draw(label(zone), at: CGPoint(x: middle.x - 12 * scale, y: middle.y), anchor: .trailing)
+        case .right: context.draw(label(zone), at: CGPoint(x: middle.x + 12 * scale, y: middle.y), anchor: .leading)
+        default: context.draw(label(zone), at: CGPoint(x: middle.x, y: middle.y + 15 * scale))
         }
     }
 
@@ -197,7 +223,7 @@ private struct ScanDrawing: View {
         if next != .above {
             let end = dome.place(around: goal.around, down: goal.down)
             context.stroke(
-                Path(ellipseIn: CGRect(x: end.x - 6, y: end.y - 6, width: 12, height: 12)),
+                Path(ellipseIn: circle(around: end, radius: 6 * scale)),
                 with: .color(.yellow), lineWidth: 1.5
             )
         }
@@ -213,15 +239,22 @@ private struct ScanDrawing: View {
         context.stroke(sight, with: .color(.white.opacity(0.35)), lineWidth: 1)
 
         let body = Path(
-            roundedRect: CGRect(x: place.x - 6, y: place.y - 10, width: 12, height: 20), cornerRadius: 3
+            roundedRect: CGRect(
+                x: place.x - 6 * scale, y: place.y - 10 * scale, width: 12 * scale, height: 20 * scale
+            ),
+            cornerRadius: 3 * scale
         )
         context.fill(body, with: .color(.black))
         context.stroke(body, with: .color(.white), lineWidth: 2)
     }
 
+    private func circle(around middle: CGPoint, radius: CGFloat) -> CGRect {
+        CGRect(x: middle.x - radius, y: middle.y - radius, width: radius * 2, height: radius * 2)
+    }
+
     private func label(_ zone: PageScan.Zone) -> Text {
         Text(zone.name)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: max(10, 13 * scale), weight: .semibold))
             .foregroundColor(
                 state.doneZones.contains(zone) ? .yellow : (zone == state.wantedZone ? .white : .gray)
             )
@@ -229,7 +262,7 @@ private struct ScanDrawing: View {
 
     private func checkmark(_ color: Color, size: CGFloat = 12) -> Text {
         Text(Image(systemName: "checkmark"))
-            .font(.system(size: size, weight: .heavy))
+            .font(.system(size: size * scale, weight: .heavy))
             .foregroundColor(color)
     }
 }

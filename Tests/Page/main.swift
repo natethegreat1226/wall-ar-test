@@ -110,6 +110,16 @@ for step in 1...10 {
 check(mostBehind < 3, "pushing: at most \(mostBehind) mm behind while it moves")
 for _ in 0..<5 { follow(film(moved, still), still) }
 
+// The same, faster, and the pushing hand covers the paper's right side.
+mostBehind = 0
+for step in 1...10 {
+    let place = pageOnDesk(x: Float(step) * -0.012, z: 0.04, turn: 8 - Float(step))
+    follow(film(place, still, covering: SlidingEdge(from: 0.09)), still)
+    if step > 4 { mostBehind = max(mostBehind, millimetres(tracker.page, from: place)) }
+}
+check(mostBehind < 4, "pushing by hand: at most \(mostBehind) mm behind while it moves")
+for _ in 0..<5 { follow(film(moved, still), still) }
+
 // An arm hides most of the page while another sheet lies next to it.
 let neighbour = pageOnDesk(x: 0.16, z: 0.04, turn: -12)
 let beforeArm = tracker.page!

@@ -53,6 +53,10 @@ struct PageTracker {
 
     /// Until when a page that is being pushed is followed without waiting.
     private var movingUntil = -Double.infinity
+    /// How fast the paper is being pushed, per second.
+    private var speed = Shift()
+    /// When the page was last seen clearly.
+    private var lastSeen = -Double.infinity
     private var lastSearch = -Double.infinity
     /// Searches since the page was last seen.
     private var searchesInVain = 0
@@ -150,14 +154,27 @@ struct PageTracker {
     private mutating func searchTable(image: GrayImage, camera: CameraView, time: Double) -> Bool {
         let interval = foundProposal == nil && searchesInVain > 5
             ? Limits.slowSearchInterval : Limits.searchInterval
-        guard let page, time - lastSearch >= interval else { return false }
+        let isMoving = time < movingUntil
+        guard let page, isMoving || time - lastSearch >= interval else { return false }
         lastSearch = time
         searchesInVain += 1
 
-        guard let found = fitter.search(for: page, image: image, camera: camera),
-              found.points >= max(Limits.pointsToBelieve, visiblePoints + 30), found.clearSides >= 3,
-              found.mismatch < Limits.mismatchOfAllSides,
-              found.page.largestCornerDistance(to: page) > PageFitter.search / 2
+        // A new place has to show more than the old one. That's not needed
+        // where the paper was expected to go.
+        func isBelievable(_ sighting: PageFitter.Sighting, pointsMore: Int = 30) -> Bool {
+            sighting.points >= max(Limits.pointsToBelieve, visiblePoints + pointsMore)
+                && sighting.clearSides >= 3
+                && sighting.mismatch < Limits.mismatchOfAllSides
+                && sighting.page.largestCornerDistance(to: page) > PageFitter.search / 2
+        }
+        // A paper that is being pushed is nearby, and looking there is quick.
+        if isMoving, let near = fitter.sighting(
+            of: expected(page, at: time), image: image, camera: camera, freedom: .place
+        ), isBelievable(near, pointsMore: 0) {
+            push(to: near.page, time: time)
+            return true
+        }
+        guard let found = fitter.search(for: page, image: image, camera: camera), isBelievable(found)
         else { return false } // One bad picture doesn't undo what was seen before.
 
         // A page that is still being pushed is a bit further on in every look.
@@ -174,12 +191,32 @@ struct PageTracker {
         let isOverlapping = distance < min(page.width, page.height) * 0.8
         let isGone = !sides.contains(where: \.isClear)
         if isOverlapping || (isGone && time - earlier.firstSeen >= Limits.timeBeforeJumping) {
-            move(to: found.page)
-            movingUntil = time + Limits.pushEnds
-            status = .following
+            push(to: found.page, time: time)
             return true
         }
         return false
+    }
+
+    /// Goes along with a paper that is being pushed, and notes how fast it is.
+    private mutating func push(to new: Page, time: Double) {
+        let passed = time - lastSeen
+        if let page, passed > 0, passed < Limits.pushEnds {
+            speed = Shift(from: page.pose, to: new.pose) / Float(passed)
+        } else {
+            speed = Shift()
+        }
+        move(to: new)
+        lastSeen = time
+        movingUntil = time + Limits.pushEnds
+        status = .following
+    }
+
+    /// Where a page that is being pushed should be by now.
+    private func expected(_ page: Page, at time: Double) -> Page {
+        guard time < movingUntil else { return page }
+        var result = page
+        result.pose = (speed * Float(time - lastSeen)).applied(to: page.pose)
+        return result
     }
 
     private mutating func move(to newPage: Page) {
@@ -200,13 +237,20 @@ struct PageTracker {
     mutating func follow(image: GrayImage, camera: CameraView, time: Double) {
         guard let page else { return }
 
-        sides = finder.findSides(of: page, in: image, camera: camera, searchDistance: PageFitter.search)
+        // A pushed paper goes on moving, so look where it should be by now. If it
+        // isn't there, it has stopped.
+        var start = page
+        for guess in time < movingUntil ? [expected(page, at: time), page] : [page] {
+            start = guess
+            sides = finder.findSides(of: guess, in: image, camera: camera, searchDistance: PageFitter.search)
+            if sides.filter(\.isClear).count >= 3 { break }
+        }
         let view = PageSolver.View(camera: camera, sides: sides)
 
         if !isMeasured, !hasStandardSize, correctSize(view, time: time) { return }
 
         // One side alone could be the edge of a sleeve or a ruler.
-        guard let (solution, usedSides) = place(page, in: view) else {
+        guard let (solution, usedSides) = place(start, in: view) else {
             status = .holding
             nearbyProposal = nil
             scan.pause()
@@ -238,9 +282,11 @@ struct PageTracker {
             searchesInVain = 0
         }
 
-        if followPush(to: solution.page, isCertain: usedSides == 4 && view.sides.allSatisfy(\.isClear), time: time) {
+        // The hand that pushes the paper covers one side, so three are enough.
+        if followPush(to: solution.page, isCertain: view.sides.filter(\.isClear).count >= 3, time: time) {
             return
         }
+        lastSeen = time
         if lastShift < Limits.smallShift {
             nearbyProposal = nil
             correct(page, towards: solution.page)
@@ -257,16 +303,14 @@ struct PageTracker {
         guard isCertain, lastShift >= Limits.smallShift else { return false }
 
         if time < movingUntil {
-            move(to: new)
-            movingUntil = time + Limits.pushEnds
+            push(to: new, time: time)
             return true
         }
         guard lastShift >= Limits.push else { return false }
 
         // Twice in a row, so that one bad look can't start it.
         if let nearbyProposal, new.largestCornerDistance(to: nearbyProposal.page) < lastShift {
-            move(to: new)
-            movingUntil = time + Limits.pushEnds
+            push(to: new, time: time)
         } else {
             nearbyProposal = Proposal(page: new, firstSeen: time, count: 1)
         }
@@ -294,7 +338,7 @@ struct PageTracker {
     private var visiblePoints: Int { sides.map(\.points.count).reduce(0, +) }
 
     private func mostMismatch(of sides: [EdgeFinder.Side]) -> Float {
-        sides.count == 4 && sides.allSatisfy(\.isClear) ? Limits.mismatchOfAllSides : Limits.mismatch
+        sides.filter(\.isClear).count >= 3 ? Limits.mismatchOfAllSides : Limits.mismatch
     }
 
     private mutating func correct(_ page: Page, towards new: Page) {
