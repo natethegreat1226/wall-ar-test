@@ -95,6 +95,9 @@ struct PageTracker {
         static let sameEdges: Float = 0.003
         /// Clear edges win if they're this much closer to the rough page than faint ones.
         static let closerToRough: Float = 0.6
+        static let mismatchOfFaintSheet: Float = 1.5
+        /// How far off the table's height can be, as ARKit knows it.
+        static let heightError: Float = 0.01
         /// A size that is off by more than this was a wrong first fit.
         static let wrongSize: Float = 0.003
         static let mismatch: Float = 2.0
@@ -155,6 +158,8 @@ struct PageTracker {
             // tiles. Then the clear ones are much closer to the rough page.
             usesClearEdges = one.page.largestCornerDistance(to: other.page) < Limits.sameEdges
                 || one.page.largestCornerDistance(to: rough) < Limits.closerToRough * other.page.largestCornerDistance(to: rough)
+            // Edges that make a standard size are hardly a coincidence.
+            if one.isStandard != other.isStandard { usesClearEdges = one.isStandard }
         }
         guard let found = usesClearEdges ? byClearEdges : byFaintEdges else { return false }
 
@@ -171,8 +176,18 @@ struct PageTracker {
     ) -> (page: Page, isStandard: Bool)? {
         // Most sheets have a standard size. One that fits is a better guess than
         // a free size, which can stop at a line printed near the paper's edge.
-        let standard = fitter.standardSheets(near: rough, image: image, camera: camera)
+        let sheets = fitter.standardSheets(near: rough, image: image, camera: camera)
+        let standard = sheets
             .filter { $0.points >= Limits.pointsToBelieve && $0.showsAllSides && $0.mismatch < Limits.mismatch }
+            .min { $0.mismatch < $1.mismatch } ?? sheets
+            // White paper on other white paper shows only parts of its sides.
+            // That's enough if the sheet lies on the table: a wrong size only
+            // fits when it's a few centimetres too high or too low.
+            .filter { sheet in
+                sheet.sides.count == 4 && sheet.sides.allSatisfy(\.isGood)
+                    && sheet.mismatch < Limits.mismatchOfFaintSheet
+                    && abs(dot(sheet.page.pose.center - rough.pose.center, rough.pose.normal)) < Limits.heightError
+            }
             .min { $0.mismatch < $1.mismatch }
         guard let fitted = standard ?? fitter.sighting(
             of: rough, image: image, camera: camera, freedom: .placeAndSize
