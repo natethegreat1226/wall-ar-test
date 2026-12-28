@@ -1,7 +1,7 @@
 // Draws a page in a make-believe room, films it from different places, and
 // checks that PageTracker finds it, measures it and follows it.
 // Run from the repository folder:
-//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageTracker}.swift Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o /tmp/page && /tmp/page
+//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,Steadier,PageSearch,PageTracker}.swift Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o /tmp/page && /tmp/page
 
 import Foundation
 
@@ -89,6 +89,36 @@ func followAndSearch(_ page: Page, times: Int) {
 }
 followAndSearch(moved, times: 7)
 check(millimetres(tracker.page, from: moved) < 1.5, "move: \(millimetres(tracker.page, from: moved)) mm off after a 10 cm move")
+
+// The same without help from a detector: jumps of 8 cm, one with a turn.
+for (name, place) in [
+    ("back", pageOnDesk(x: -0.01, z: 0.03, turn: -8)), ("turned", pageOnDesk(x: 0.05, z: -0.02, turn: 35)),
+    ("again", moved),
+] {
+    for _ in 0..<5 { follow(film(place, still), still) }
+    check(millimetres(tracker.page, from: place) < 1.5,
+          "table search, \(name): \(millimetres(tracker.page, from: place)) mm off after 0.5 s")
+}
+
+// Somebody pushes the paper over the table at 10 cm a second, and stops.
+var mostBehind: Float = 0
+for step in 1...10 {
+    let place = pageOnDesk(x: -0.09 + Float(step) * 0.01, z: 0.04, turn: -12 + Float(step) * 2)
+    follow(film(place, still), still)
+    if step > 3 { mostBehind = max(mostBehind, millimetres(tracker.page, from: place)) }
+}
+check(mostBehind < 3, "pushing: at most \(mostBehind) mm behind while it moves")
+for _ in 0..<5 { follow(film(moved, still), still) }
+
+// An arm hides most of the page while another sheet lies next to it.
+let neighbour = pageOnDesk(x: 0.16, z: 0.04, turn: -12)
+let beforeArm = tracker.page!
+let armOverPage = film(moved, still, covering: SlidingEdge(from: -0.07))
+let otherSheet = film(neighbour, still)
+let twoSheets = Swift.zip(armOverPage, otherSheet).map { max($0, $1) }
+for _ in 0..<15 { follow(twoSheets, still) }
+check(tracker.page!.largestCornerDistance(to: beforeArm) < 0.002,
+      "neighbour: moved by \(tracker.page!.largestCornerDistance(to: beforeArm) * 1000) mm to another sheet")
 
 // The paper is turned by 80 degrees, and later lifted by 3 cm.
 let turned = pageOnDesk(x: -0.02, z: 0.02, turn: -92)

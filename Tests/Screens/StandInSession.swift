@@ -22,7 +22,6 @@ final class PictureSession: ObservableObject {
         case off = "Off"
         case apple = "Apple"
         case ours = "Ours"
-        case both = "Both"
     }
 
     struct FinishedRecording {
@@ -54,7 +53,7 @@ final class PictureSession: ObservableObject {
     @Published var layout = PictureLayout()
     @Published var opacity: Float = 0.7
     @Published var filter = PictureFilter()
-    @Published var handMethods: [Mode: HandMethod] = [.wall: .apple, .paper: .both]
+    @Published var handMethods: [Mode: HandMethod] = [.wall: .apple, .paper: .apple]
     @Published var isLocked = false
     @Published var isHidden = false
     @Published var isBlinking = false
@@ -70,7 +69,7 @@ final class PictureSession: ObservableObject {
         return view
     }()
 
-    static let availableHandMethods = HandMethod.allCases
+    static let availableHandMethods: [HandMethod] = [.off, .apple]
     var handMethod: HandMethod { handMethods[mode] ?? .off }
 
     init() {

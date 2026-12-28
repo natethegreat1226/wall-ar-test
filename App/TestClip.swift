@@ -2,8 +2,8 @@ import Foundation
 
 /// What the app knew at every picture of a test clip. Together with the video,
 /// this replays a problem on a computer exactly as it happened on the phone.
-struct TestClip: Encodable {
-    struct Picture: Encodable {
+struct TestClip: Codable {
+    struct Picture: Codable {
         /// Seconds since the clip began. The same time as in the video.
         var time: Double
         var tracking: String

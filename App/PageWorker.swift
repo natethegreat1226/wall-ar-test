@@ -105,10 +105,8 @@ actor PageWorker {
 
             if input.findsHands, let watched {
                 handMask.update(page: watched, image: image, camera: input.camera, time: input.time)
-                let covered = output.people.map { HandMask.without($0, in: handMask.isCovered) }
-                    ?? handMask.isCovered
-                output.covered = covered
-                output.coveredShare = Self.share(of: covered)
+                output.covered = handMask.isCovered
+                output.coveredShare = handMask.coveredShare
             }
         }
 
@@ -147,10 +145,6 @@ actor PageWorker {
                 return
             }
         }
-    }
-
-    private static func share(of squares: [Bool]) -> Float {
-        Float(squares.lazy.filter { $0 }.count) / Float(squares.count)
     }
 
     private func findPeople(

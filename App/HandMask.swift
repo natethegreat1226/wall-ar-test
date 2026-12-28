@@ -128,23 +128,6 @@ struct HandMask {
         return result
     }
 
-    /// Our own mask, without what Apple's detection hides already and a rim
-    /// around it. What stays are pens, rulers and hands that Apple missed.
-    static func without(_ people: [Bool], in ours: [Bool]) -> [Bool] {
-        let reach = 2
-        var result = ours
-        for row in 0..<rows {
-            for column in 0..<columns where people[row * columns + column] {
-                for y in max(0, row - reach)...min(rows - 1, row + reach) {
-                    for x in max(0, column - reach)...min(columns - 1, column + reach) {
-                        result[y * columns + x] = false
-                    }
-                }
-            }
-        }
-        return result
-    }
-
     // MARK: - Reading the picture
 
     /// Reads the colour of every square. Nil is outside the picture.

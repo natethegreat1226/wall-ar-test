@@ -110,7 +110,7 @@ struct ContentView: View {
         let look = session.pageLook
         if let page = look.page {
             if look.status == .holding {
-                return look.coveredShare > 0.02
+                return look.handShare > 0.02
                     ? "The page is covered. The picture stays where it was."
                     : "The page's edges are hard to see. If the picture is off, tap Find page again."
             }

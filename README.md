@@ -48,7 +48,8 @@ picture once after placing it.
    measured its exact size.
 
 The picture stays put when a hand covers part of the page, and it follows when
-the paper is moved.
+the paper is moved. While you push the paper, the picture goes along. If it was
+moved further, the app searches the whole table for a sheet of the same size.
 
 **Fit to page** (in **Adjust**) makes the picture as large as the page allows. In
 wall mode it switches to paper mode and looks for the page.
@@ -67,9 +68,8 @@ panels can't move the picture by accident.
 - **Style** turns a photo into lines, grey or a few tones, and can remove the
   background.
 - **Adjust** has the size, the opacity, steps of 1 mm, and the hand mask, which
-  shows your hand in front of the picture. **Apple** knows people and has the
-  best edges, **Ours** sees everything on the page, such as pens, and **Both**
-  uses Apple's for hands and ours for the rest.
+  shows your hand in front of the picture. It uses Apple's people
+  detection, which doesn't know pens.
 - **Save wall** (in **Adjust**, wall mode) keeps the picture and a map of the
   room, to go on with a mural another day. **Open wall** hangs it back in the
   same place: stand where you stood when you saved it. The app keeps one wall.
@@ -93,7 +93,7 @@ wanders, and doesn't look for the page.
 **Developer** shows ARKit's points in the camera view, and either live
 numbers or a 3D map of the room (drag to turn it) with a graph. In paper mode the page's edges
 get dots: green matches, pink is hidden, grey is outside the picture. Red shows
-where Apple sees a hand, orange where our own mask sees something.
+where Apple sees a hand.
 
 - **Flag it** marks this moment in the report.
 - **Test clip** records up to 30 seconds of the camera, without the picture, and
@@ -116,7 +116,8 @@ where Apple sees a hand, orange where our own mask sees something.
 | `WallTracker` | Keeps the picture in place with the wall's own details |
 | `Steadier` | Turns many small measurements into calm corrections |
 | `EdgeFinder`, `PageSolver` | Find the paper's edges, and fit a page to them |
-| `HandMask` | Finds hands and pens in front of the page |
+| `PageSearch` | Finds the page again when it was moved |
+| `HandMask` | Where Apple sees a hand on the page, and our own hand finding for iPhones without Apple's |
 | `Page`, `CameraView`, `PictureGeometry`, `Transforms` | The maths |
 | `HandOverlay`, `FlatMap` | The red mask in the developer view |
 | `Feedback` | Short vibrations |
@@ -134,7 +135,8 @@ makes the Xcode project from it.
 | `Tests/Logic`, `Tests/Page`, `Tests/WhiteDesk`, `Tests/Wall`, `Tests/Filters` | The maths, following a page and a wall in a make-believe room, the styles | `Tests/run-linux.sh` |
 | `Tests/Mac` | Page finding with Vision, drawing, video | A Mac |
 | `Tests/Screens` | Takes pictures of the screens in the iPhone simulator | A Mac |
-| `Tests/Clip`, `Tests/Mask` | Page and hand finding on a real recording | By hand |
+| `Tests/Replay` | Following the page in a test clip from the app | By hand |
+| `Tests/Clip`, `Tests/Mask` | Page and hand finding on other recordings | By hand |
 
 None of them can test ARKit itself. That needs a real iPhone.
 

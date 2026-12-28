@@ -127,13 +127,6 @@ let mapped = [map.place(x: 0, y: 0), map.place(x: 108, y: 0), map.place(x: 108, 
 let mapError = zip(mapped, screenCorners).map { abs($0.x - $1.x) + abs($0.y - $1.y) }.max()!
 check(mapError < 0.01, "red mask: its corners are \(mapError) points off")
 
-// Both masks together: a hand from Apple, and a pen from ours.
-let squareCount = HandMask.rows * HandMask.columns
-let personSquares = (0..<squareCount).map { $0 % HandMask.columns < 40 }
-let ourSquares = (0..<squareCount).map { $0 % HandMask.columns < 60 }
-let left = HandMask.without(personSquares, in: ourSquares)
-check(!left[41] && left[42] && left[59] && !left[60], "both masks: only what Apple missed stays")
-
 // A mask's edge must be soft, not a stair.
 let softMask = MaskPicture(isCovered: rightQuarter, pageWidth: 0.2, pageHeight: 0.2, layout: PictureLayout(), pictureSize: (0.2, 0.2))
 let softRow = softMask.pixels[(softMask.height / 2 * MaskPicture.width)..<((softMask.height / 2 + 1) * MaskPicture.width)]

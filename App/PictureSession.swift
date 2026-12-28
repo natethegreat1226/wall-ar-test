@@ -20,13 +20,8 @@ final class PictureSession: ObservableObject {
         case off = "Off"
         /// ARKit's people detection. It doesn't know pens.
         case apple = "Apple"
-        /// HandMask. It sees everything that differs from the page.
+        /// HandMask, for an iPhone that can't do Apple's.
         case ours = "Ours"
-        /// Apple's for hands, which has the best edges, and ours for pens.
-        case both = "Both"
-
-        var usesApple: Bool { self == .apple || self == .both }
-        var usesOurs: Bool { self == .ours || self == .both }
     }
 
     // What the screen shows.
@@ -79,7 +74,7 @@ final class PictureSession: ObservableObject {
         didSet { if filter != oldValue { preparePicture() } }
     }
     @Published var handMethods: [Mode: HandMethod] = PictureSession.canFindPeople
-        ? [.wall: .apple, .paper: .both] : [.wall: .ours, .paper: .ours] {
+        ? [.wall: .apple, .paper: .apple] : [.wall: .ours, .paper: .ours] {
         didSet { changeHandMethod() }
     }
     /// Draws square fields over the photo, to copy it field by field.
@@ -157,7 +152,7 @@ final class PictureSession: ObservableObject {
     /// Older iPhones can't do Apple's people detection.
     private static let canFindPeople =
         ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentation)
-    static let availableHandMethods = HandMethod.allCases.filter { !$0.usesApple || canFindPeople }
+    static let availableHandMethods: [HandMethod] = canFindPeople ? [.off, .apple] : [.off, .ours]
 
     // MARK: - Starting and stopping
 
@@ -217,7 +212,7 @@ final class PictureSession: ObservableObject {
     }
 
     private func updateAppleMask() {
-        if handMethod.usesApple {
+        if handMethod == .apple {
             arView.renderOptions.remove(.disablePersonOcclusion)
         } else {
             arView.renderOptions.insert(.disablePersonOcclusion)
@@ -372,7 +367,7 @@ final class PictureSession: ObservableObject {
     private func changeLayout() {
         lastLayoutChange = Date()
         // The watched part of a wall moves along with the picture.
-        maskIsOutdated = mode == .wall && handMethod.usesOurs
+        maskIsOutdated = mode == .wall && handMethod == .ours
         updatePicture()
     }
 
@@ -449,14 +444,13 @@ final class PictureSession: ObservableObject {
             // On paper the tracker moves the page itself. A wall has a fixed board.
             origin = mode == .paper ? anchor : anchor * board.transform
         }
-        let needsPeople = handMethod == .both || (handMethod == .apple && showsDeveloperMarks)
         let input = PageWorker.Input(
             picture: frame.capturedImage,
             camera: CameraView(frame.camera, relativeTo: origin),
             time: frame.timestamp,
             job: job,
-            findsHands: handMethod.usesOurs,
-            people: needsPeople ? frame.segmentationBuffer : nil
+            findsHands: handMethod == .ours,
+            people: handMethod == .apple ? frame.segmentationBuffer : nil
         )
 
         let boardBefore = board.transform
@@ -610,7 +604,7 @@ final class PictureSession: ObservableObject {
     private static let smallestHand: Float = 0.004
 
     private func updateHandMask() {
-        guard handMethod.usesOurs, let covered = look.covered, look.coveredShare > Self.smallestHand else {
+        guard handMethod == .ours, let covered = look.covered, look.coveredShare > Self.smallestHand else {
             board.picture.applyMask(nil)
             return
         }
