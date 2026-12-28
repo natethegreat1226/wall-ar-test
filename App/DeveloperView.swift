@@ -65,7 +65,7 @@ struct DeveloperView: View {
                 reportMenu
             }
             // The row for sharing a recording needs this space for a moment.
-            if session.finishedRecording == nil {
+            if session.finishedRecordings.isEmpty {
                 driftTest
             }
         }

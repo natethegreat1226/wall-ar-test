@@ -55,8 +55,9 @@ final class PictureSession: ObservableObject {
     @Published private(set) var tip: String?
     /// What is being recorded right now.
     @Published private(set) var recording: VideoRecorder.Kind?
-    /// The latest recording, ready to be shared.
-    @Published private(set) var finishedRecording: FinishedRecording?
+    /// The latest recording, ready to be shared. A test clip has two parts if
+    /// the app was left in between.
+    @Published private(set) var finishedRecordings: [FinishedRecording] = []
 
     struct FinishedRecording {
         var kind: VideoRecorder.Kind
@@ -144,6 +145,8 @@ final class PictureSession: ObservableObject {
     private var testClip: TestClip?
     /// The camera's time at the first picture of the recording.
     private var recordingStart: TimeInterval?
+    /// A test clip was cut off because the app was left.
+    private var clipWasCutOff = false
 
     private var report = TestReport()
     private var roomMap = RoomMap()
@@ -808,6 +811,7 @@ final class PictureSession: ObservableObject {
     /// Starts this kind of recording, or stops it if it's running.
     func toggleRecording(_ kind: VideoRecorder.Kind) {
         if recording == nil {
+            discardRecording()
             startRecording(kind)
         } else if recording == kind {
             stopRecording()
@@ -815,7 +819,6 @@ final class PictureSession: ObservableObject {
     }
 
     private func startRecording(_ kind: VideoRecorder.Kind) {
-        discardRecording()
         recorder = VideoRecorder(kind)
         recording = kind
         lastRecordedPicture = 0
@@ -832,8 +835,21 @@ final class PictureSession: ObservableObject {
         }
     }
 
-    /// Also called when the app goes to the background, because iOS stops
-    /// video recording there.
+    /// iOS stops the camera and video recording when the app is left.
+    func appWasLeft() {
+        clipWasCutOff = recording == .testClip
+        stopRecording()
+    }
+
+    /// What happens right after coming back is worth seeing, so a test clip
+    /// that was cut off gets a second part.
+    func appCameBack() {
+        guard clipWasCutOff else { return }
+        clipWasCutOff = false
+        startRecording(.testClip)
+        show(notice: "Recording part two of the test clip.")
+    }
+
     func stopRecording() {
         guard let kind = recording, let recorder else { return }
         var clip = testClip
@@ -852,7 +868,7 @@ final class PictureSession: ObservableObject {
                 } catch {
                     log("the clip has no data: \(error.localizedDescription)")
                 }
-                finishedRecording = FinishedRecording(kind: kind, file: video)
+                finishedRecordings.append(FinishedRecording(kind: kind, file: video))
             } else {
                 show(notice: "The \(name) couldn't be saved.")
                 log("\(name) failed")
@@ -863,10 +879,10 @@ final class PictureSession: ObservableObject {
 
     /// Deletes the latest recording from the app.
     func discardRecording() {
-        if let file = finishedRecording?.file {
-            try? FileManager.default.removeItem(at: file)
+        for finished in finishedRecordings {
+            try? FileManager.default.removeItem(at: finished.file)
         }
-        finishedRecording = nil
+        finishedRecordings = []
     }
 
     private func record(_ frame: ARFrame) {

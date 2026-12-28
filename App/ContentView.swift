@@ -51,7 +51,8 @@ struct ContentView: View {
             Task { await load(photo) }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { session.stopRecording() }
+            if phase == .background { session.appWasLeft() }
+            if phase == .active { session.appCameBack() }
         }
         .onChange(of: openPanel, initial: true) { _, panel in
             session.showsDeveloperMarks = panel == .developer
@@ -178,7 +179,7 @@ struct ContentView: View {
     /// From top to bottom: an open panel, the one main button, and the tab bar.
     private var controls: some View {
         VStack(spacing: 12) {
-            if session.finishedRecording != nil {
+            if !session.finishedRecordings.isEmpty {
                 finishedRecordingRow
             }
 
@@ -307,11 +308,13 @@ struct ContentView: View {
 
     @ViewBuilder
     private var finishedRecordingRow: some View {
-        if let finished = session.finishedRecording {
+        let finished = session.finishedRecordings
+        if let kind = finished.first?.kind {
             HStack {
-                ShareLink(item: finished.file) {
+                ShareLink(items: finished.map(\.file)) {
                     Label(
-                        finished.kind == .timeLapse ? "Save or share the time-lapse" : "Share the test clip",
+                        kind == .timeLapse ? "Save or share the time-lapse"
+                            : finished.count > 1 ? "Share the test clip, \(finished.count) parts" : "Share the test clip",
                         systemImage: "square.and.arrow.up"
                     )
                 }

@@ -49,7 +49,7 @@ final class PictureSession: ObservableObject {
     @Published var notice: String?
     @Published var tip: String?
     @Published var recording: VideoRecorder.Kind?
-    @Published var finishedRecording: FinishedRecording?
+    @Published var finishedRecordings: [FinishedRecording] = []
     @Published var showsGrid = false
     var hasPhoto = true
     @Published var mode = Mode.paper
@@ -78,11 +78,11 @@ final class PictureSession: ObservableObject {
     init() {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("shared") {
-            finishedRecording = FinishedRecording(kind: .testClip, file: URL(fileURLWithPath: "/tmp/video.mp4"))
+            finishedRecordings = [FinishedRecording(kind: .testClip, file: URL(fileURLWithPath: "/tmp/video.mp4"))]
         }
         if arguments.contains("recorded") {
             tip = "It's dark here. Turn on a lamp or the light at the right."
-            finishedRecording = FinishedRecording(kind: .testClip, file: URL(fileURLWithPath: "/tmp/video.mp4"))
+            finishedRecordings = [FinishedRecording(kind: .testClip, file: URL(fileURLWithPath: "/tmp/video.mp4"))]
         }
         if arguments.contains("start") {
             isPlaced = false
@@ -149,7 +149,9 @@ final class PictureSession: ObservableObject {
     func flag() {}
     func toggleRecording(_ kind: VideoRecorder.Kind) { recording = recording == nil ? kind : nil }
     func stopRecording() { recording = nil }
-    func discardRecording() { finishedRecording = nil }
+    func discardRecording() { finishedRecordings = [] }
+    func appWasLeft() {}
+    func appCameBack() {}
     func reportText() -> String { "" }
     func saveData() -> URL? { nil }
 
