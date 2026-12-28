@@ -46,7 +46,7 @@ struct Shift {
 /// Moving along with that would make the picture tremble. So it only moves
 /// when the last looks agree on where it should go.
 struct Steadier {
-    /// How many looks have to agree. A look takes about 0.06 s.
+    /// How many looks have to agree. There is a look about every 0.03 s.
     private let looksToCompare = 12
     private let fewestLooks = 4
     /// Corrections below this are left alone, in metres.

@@ -33,6 +33,9 @@ final class PictureSession: ObservableObject {
     /// The latest page look for the screen. It's updated less often than the
     /// picture itself, because drawing the buttons again costs time.
     @Published private(set) var pageLook = PageWorker.Output()
+    /// Whether the page is being looked at from all sides, with a drawing that
+    /// shows where to go.
+    @Published private(set) var isScanning = false
     @Published private(set) var isSpotMarked = false
     @Published private(set) var lastDrift: Float?
     @Published private(set) var cameraIsBlocked = false
@@ -108,6 +111,8 @@ final class PictureSession: ObservableObject {
 
     private let pageWorker = PageWorker()
     private var workerIsBusy = false
+    /// For the scan drawing.
+    let scanModel = ScanModel()
     /// The latest page look, for the picture in the scene.
     private var look = PageWorker.Output()
     private var lastFrameTime: TimeInterval = 0
@@ -259,6 +264,58 @@ final class PictureSession: ObservableObject {
         }
     }
 
+    /// Goes on without the views that are still missing.
+    func skipScan() {
+        log("scan skipped, \(look.scan.doneZones.count) of 4 sides saved")
+        stopScan()
+    }
+
+    private func startScan(_ page: Page) {
+        isScanning = true
+        scanModel.state = look.scan
+        scanModel.phone = nil
+        board.outline.update(width: page.width, height: page.height)
+        board.outline.entity.isEnabled = true
+    }
+
+    private func stopScan() {
+        isScanning = false
+        board.outline.entity.isEnabled = false
+    }
+
+    /// Brings the scan drawing up to date, and says when a side is saved.
+    private func updateScan(from old: PageScan.State, page: Page) {
+        guard isScanning else { return }
+        if scanModel.state != look.scan {
+            scanModel.state = look.scan
+        }
+        board.outline.update(width: page.width, height: page.height)
+
+        let saved = look.scan.doneZones.subtracting(old.doneZones)
+        guard !saved.isEmpty else { return }
+        log("scan: \(saved.map(\.rawValue).joined(separator: ", ")) saved")
+        if look.scan.isComplete {
+            stopScan()
+            Feedback.success()
+            show(notice: "All sides saved. The page is \(pageSizeText(page)).")
+        } else {
+            Feedback.tap()
+        }
+    }
+
+    /// Moves the small phone in the scan drawing.
+    private func updateScanPhone(_ frame: ARFrame) {
+        guard isScanning, let page = look.page, let pose = board.pose(in: frame) else { return }
+        let direction = PageScan.Direction(
+            of: frame.camera.transform.position,
+            from: Page(pose: pose, width: page.width, height: page.height)
+        )
+        let old = scanModel.phone
+        if old == nil || abs(direction.around - old!.around) > 1 || abs(direction.down - old!.down) > 1 {
+            scanModel.phone = direction
+        }
+    }
+
     func stopFindingPage() {
         clearScene()
         log("stopped looking")
@@ -289,6 +346,7 @@ final class PictureSession: ObservableObject {
         isOpeningWall = false
         isSpotMarked = false
         isOnTable = false
+        stopScan()
         lastDrift = nil
         look = PageWorker.Output()
         pageLook = look
@@ -416,7 +474,7 @@ final class PictureSession: ObservableObject {
     /// The shortest time between two looks, in seconds. A hot phone gets a rest.
     private var lookInterval: TimeInterval {
         switch ProcessInfo.processInfo.thermalState {
-        case .nominal, .fair: return 0.06
+        case .nominal, .fair: return 0.03
         default: return 0.15
         }
     }
@@ -535,6 +593,7 @@ final class PictureSession: ObservableObject {
             look = newLook
             publishLook()
             didPlace()
+            startScan(page)
             log("page found, \(pageSizeText(page)), \(Int(newLook.milliseconds)) ms")
             return
         }
@@ -551,6 +610,7 @@ final class PictureSession: ObservableObject {
         } else {
             updateHandMask()
         }
+        updateScan(from: old.scan, page: page)
         logChanges(from: old, to: newLook, page: page)
     }
 
@@ -566,6 +626,8 @@ final class PictureSession: ObservableObject {
         let changed = look.status != pageLook.status
             || look.isMeasured != pageLook.isMeasured
             || look.viewCount != pageLook.viewCount
+            || look.scan.doneZones != pageLook.scan.doneZones
+            || look.scan.current != pageLook.scan.current
             || (look.page == nil) != (pageLook.page == nil)
         if changed {
             pageLook = look
@@ -890,6 +952,7 @@ final class PictureSession: ObservableObject {
                 startLook(frame)
                 record(frame)
                 updateHandOverlay(frame)
+                updateScanPhone(frame)
                 if isOpeningWall {
                     finishOpeningWall(frame)
                 }

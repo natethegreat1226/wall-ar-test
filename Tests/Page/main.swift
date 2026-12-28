@@ -1,7 +1,7 @@
 // Draws a page in a make-believe room, films it from different places, and
 // checks that PageTracker finds it, measures it and follows it.
 // Run from the repository folder:
-//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,Steadier,PageSearch,PageTracker}.swift Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o /tmp/page && /tmp/page
+//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,Steadier,PageSearch,PageFitter,PageScan,PageTracker}.swift Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o /tmp/page && /tmp/page
 
 import Foundation
 
@@ -51,7 +51,7 @@ for angle in stride(from: Float(0), through: 40, by: 4) {
     let view = camera(angleAround: angle, height: 0.45, distance: 0.3)
     follow(film(truth, view), view)
 }
-check(tracker.isMeasured, "measure: done after \(tracker.viewCount) views")
+check(tracker.isMeasured, "measure: done after \(tracker.scan.viewCount) views")
 let sizeError = max(abs(tracker.page!.width - 0.216), abs(tracker.page!.height - 0.263)) * 1000
 check(sizeError < 0.5, "measure: size is \(sizeError) mm off")
 check(millimetres(tracker.page, from: truth) < 1, "measure: corners are \(millimetres(tracker.page, from: truth)) mm off")
@@ -149,5 +149,36 @@ let picture = film(moved, still)
 let start = Date()
 for _ in 0..<10 { follow(picture, still) }
 print("time per look here: \(Int(Date().timeIntervalSince(start) * 100)) ms")
+
+// The scan's four sides.
+func zone(_ around: Float, _ down: Float) -> PageScan.Zone? { PageScan.Direction(around: around, down: down).zone }
+check(zone(0, 45) == .front && zone(-80, 45) == .left && zone(80, 45) == .right && zone(150, 10) == .above, "scan: knows the four sides")
+check(zone(0, 85) == nil && zone(180, 45) == nil, "scan: too low or behind is none of them")
+
+let scanned = pageOnDesk(turn: 0)
+check(PageScan.Direction(of: camera(angleAround: 0, height: 0.45, distance: 0.3).position, from: scanned).zone == .front, "scan: the front is at the lower side")
+tracker = PageTracker()
+let scanStart = camera(angleAround: 0, height: 0.4, distance: 0.35)
+_ = withImage(film(scanned, scanStart)) { tracker.start(with: scanned, image: $0, camera: scanStart) }
+var sawProgress = false
+for angle in [Float(0), 80, -80] {
+    let view = camera(angleAround: angle, height: 0.4, distance: 0.35)
+    for _ in 0..<13 {
+        follow(film(scanned, view), view)
+        sawProgress = sawProgress || (tracker.scan.state.progress > 0.2 && tracker.scan.state.progress < 0.9)
+    }
+}
+check(sawProgress, "scan: shows how far a side is")
+check(tracker.scan.state.doneZones == [.front, .left, .right], "scan: \(tracker.scan.state.doneZones.map(\.rawValue).sorted()) saved")
+check(tracker.scan.state.nextZone == .above && !tracker.scan.state.isComplete, "scan: only above is missing")
+let high = camera(angleAround: 0, height: 0.5, distance: 0.1)
+for _ in 0..<13 { follow(film(scanned, high), high) }
+check(tracker.scan.state.isComplete, "scan: complete after the view from above")
+// The paper is pushed. The saved views go along with it.
+let pushedScan = pageOnDesk(x: 0.02, z: 0.01, turn: 3)
+let viewsBefore = tracker.scan.viewCount
+for _ in 0..<12 { follow(film(pushedScan, high), high) }
+check(tracker.scan.state.isComplete && tracker.scan.viewCount >= viewsBefore, "scan: a pushed page keeps its views")
+check(millimetres(tracker.page, from: pushedScan) < 1.5, "scan: \(millimetres(tracker.page, from: pushedScan)) mm off after the push")
 
 exit(failures == 0 ? 0 : 1)

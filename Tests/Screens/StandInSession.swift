@@ -35,6 +35,8 @@ final class PictureSession: ObservableObject {
     @Published var isFindingPage = false
     @Published var isOpeningWall = false
     @Published var pageLook = PageWorker.Output()
+    @Published var isScanning = false
+    let scanModel = ScanModel()
     @Published var isSpotMarked = false
     @Published var lastDrift: Float?
     @Published var cameraIsBlocked = false
@@ -104,6 +106,16 @@ final class PictureSession: ObservableObject {
         pageLook.covered = []
         pageLook.coveredShare = 0.12
         pageLook.milliseconds = 9
+        if arguments.contains("scan") {
+            isScanning = true
+            pageLook.scan = PageScan.State(doneZones: [.front], current: nil)
+            scanModel.phone = .init(around: -34, down: 48)
+            if arguments.contains("holding") {
+                pageLook.scan = PageScan.State(doneZones: [.front, .above], current: .left, progress: 0.6)
+                scanModel.phone = .init(around: -80, down: 48)
+            }
+            scanModel.state = pageLook.scan
+        }
         details = DeveloperDetails(
             points: (0..<400).map { i in
                 let angle = Double(i) * 2.4
@@ -125,6 +137,7 @@ final class PictureSession: ObservableObject {
     func findPage() {}
     func fitToPage() {}
     func stopFindingPage() {}
+    func skipScan() { isScanning = false }
     func use(_ picture: TestPicture) {}
     func markSpot() { isSpotMarked = true }
     func checkDrift() { lastDrift = 0.004 }

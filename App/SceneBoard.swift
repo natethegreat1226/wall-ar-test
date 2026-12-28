@@ -7,6 +7,7 @@ import RealityKit
 ///     └ board          the wall spot or the sheet of paper
 ///       ├ picture      can be moved, turned and resized on the board
 ///       ├ green dot    from "Mark spot"
+///       ├ outline      while the page is scanned
 ///       └ edge marks   developer view
 ///
 /// On a wall the board stays where it is. On paper it follows the sheet.
@@ -16,6 +17,7 @@ final class SceneBoard {
 
     let picture = PictureEntity()
     let edgeMarks = EdgeMarks()
+    let outline = PageOutline()
 
     private(set) var anchor: ARAnchor?
     private let arView: ARView
@@ -27,6 +29,7 @@ final class SceneBoard {
         self.arView = arView
         board.addChild(picture.entity)
         board.addChild(edgeMarks.entity)
+        board.addChild(outline.entity)
     }
 
     var isPlaced: Bool { anchor != nil }

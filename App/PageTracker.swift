@@ -27,15 +27,14 @@ struct PageTracker {
     private(set) var lastShift: Float = 0
     private(set) var isMeasured = false
 
-    var viewCount: Int { views.count }
+    /// The views from different directions, which measure the paper.
+    private(set) var scan = PageScan()
 
     private let finder = EdgeFinder()
     private let solver = PageSolver()
-    private var views: [PageSolver.View] = []
-    /// How many views the size was measured from.
-    private var viewsOfSize = 0
-    /// Where the page was when the first of the views was kept.
-    private var pageAtFirstView: Page?
+    private let fitter = PageFitter()
+    /// The size is a standard one that fits what was seen first.
+    private var hasStandardSize = false
 
     /// A new place for the page that has to be seen a few times first.
     private struct Proposal {
@@ -60,17 +59,16 @@ struct PageTracker {
     /// From `searchTable`: the page was found somewhere else.
     private var foundProposal: Proposal?
 
-    static let viewsNeeded = 4
-
     private enum Limits {
-        static let firstSearch: Float = 0.025
-        static let search: Float = 0.012
         /// Corrections below this are drift and applied smoothly. Larger ones
         /// mean that the paper was moved.
         static let smallShift: Float = 0.004
         /// A size that is off by more than this was a wrong first fit.
         static let wrongSize: Float = 0.003
         static let mismatch: Float = 2.0
+        /// Rough corners are good to a few percent of the size. A fit further
+        /// off has stopped at something else.
+        static let startSizeError: Float = 0.08
         /// Paper curls and its measured size is a little off, which shows most
         /// after it was moved. All sides together may be this far off.
         static let mismatchOfAllSides: Float = 4.0
@@ -92,26 +90,26 @@ struct PageTracker {
         /// A new place must be seen this often and for this many seconds.
         static let looksBeforeMoving = 3
         static let timeBeforeMoving = 0.4
-        static let mostViews = 12
-        /// How far off a measured size can be, as a share.
-        static let sizeError: Float = 0.05
-        /// Degrees between two views before the second one adds anything.
-        static let viewSpacing: Float = 6
-        /// Degrees that the views must span to measure the size.
-        static let viewSpan: Float = 18
-        /// Views are dropped when the page has slid further than this since.
-        static let slideBetweenViews: Float = 0.003
     }
 
     // MARK: - Finding the page
 
     /// Starts from a rough page. Returns false if its edges aren't really there.
     mutating func start(with rough: Page, image: GrayImage, camera: CameraView) -> Bool {
-        guard let fitted = fit(rough, image: image, camera: camera, freedom: .placeAndSize) else {
-            return false
-        }
+        // Most sheets have a standard size. One that fits is a better guess than
+        // a free size, which can stop at a line printed near the paper's edge.
+        let standard = fitter.standardSheets(near: rough, image: image, camera: camera)
+            .filter { $0.points >= Limits.pointsToBelieve && $0.showsAllSides && $0.mismatch < Limits.mismatch }
+            .min { $0.mismatch < $1.mismatch }
+        guard let fitted = standard ?? fitter.sighting(
+            of: rough, image: image, camera: camera, freedom: .placeAndSize
+        ), abs(fitted.page.width / rough.width - 1) < Limits.startSizeError,
+              abs(fitted.page.height / rough.height - 1) < Limits.startSizeError
+        else { return false }
+
         self = PageTracker()
-        page = fitted
+        page = fitted.page
+        hasStandardSize = standard != nil
         status = .following
         return true
     }
@@ -123,7 +121,7 @@ struct PageTracker {
         page = knownPage
         status = .following
         isMeasured = true
-        viewsOfSize = 6
+        scan = PageScan(viewsOfSize: 6)
     }
 
     /// Changes to coordinates in which the page is the origin.
@@ -135,7 +133,7 @@ struct PageTracker {
             up: Vector(0, 1, 0),
             normal: Vector(0, 0, 1)
         )
-        views = []
+        scan = PageScan()
         steadier = Steadier()
         nearbyProposal = nil
         farProposal = nil
@@ -144,61 +142,7 @@ struct PageTracker {
         movingUntil = -.infinity
     }
 
-    /// Fits a page to the edges in one picture. At least three sides must show.
-    private func fit(
-        _ rough: Page,
-        image: GrayImage,
-        camera: CameraView,
-        freedom: PageSolver.Freedom
-    ) -> Page? {
-        var result = rough
-        for searchDistance in [Limits.firstSearch, Limits.search, Limits.search / 2] {
-            let found = finder.findSides(
-                of: result, in: image, camera: camera, searchDistance: searchDistance
-            )
-            guard found.filter(\.isGood).count >= 3 else { return nil }
-
-            let view = PageSolver.View(camera: camera, sides: found)
-            guard let solution = solver.solve(result, views: [view], freedom: freedom),
-                  solution.mismatch < Limits.mismatch * 2
-            else { return nil }
-            result = solution.page
-        }
-        return result
-    }
-
     // MARK: - Finding a page that was moved
-
-    /// A place for the page, and how much of its edges can be seen there.
-    struct Sighting {
-        var page: Page
-        /// The edge points that agree, of 160.
-        var points: Int
-        var clearSides: Int
-        var mismatch: Float
-    }
-
-    /// Looks for the known sheet on the whole table.
-    func search(from page: Page, image: GrayImage, camera: CameraView) -> Sighting? {
-        PageSearch().findPlaces(for: page, in: image, camera: camera)
-            .compactMap { rough in
-                fit(rough, image: image, camera: camera, freedom: .place).map {
-                    sighting(of: $0, image: image, camera: camera)
-                }
-            }
-            .max { $0.points < $1.points }
-    }
-
-    private func sighting(of page: Page, image: GrayImage, camera: CameraView) -> Sighting {
-        let sides = finder.findSides(of: page, in: image, camera: camera, searchDistance: Limits.search / 2)
-        let solution = solver.solve(page, views: [.init(camera: camera, sides: sides)], freedom: .place)
-        return Sighting(
-            page: solution?.page ?? page,
-            points: sides.map(\.points.count).reduce(0, +),
-            clearSides: sides.filter(\.isClear).count,
-            mismatch: solution?.mismatch ?? .infinity
-        )
-    }
 
     /// The page isn't where it was, so somebody may have moved it. Moves the
     /// page and returns true if it can be seen clearly in another place.
@@ -210,10 +154,10 @@ struct PageTracker {
         lastSearch = time
         searchesInVain += 1
 
-        guard let found = search(from: page, image: image, camera: camera),
+        guard let found = fitter.search(for: page, image: image, camera: camera),
               found.points >= max(Limits.pointsToBelieve, visiblePoints + 30), found.clearSides >= 3,
               found.mismatch < Limits.mismatchOfAllSides,
-              found.page.largestCornerDistance(to: page) > Limits.search / 2
+              found.page.largestCornerDistance(to: page) > PageFitter.search / 2
         else { return false } // One bad picture doesn't undo what was seen before.
 
         // A page that is still being pushed is a bit further on in every look.
@@ -239,13 +183,15 @@ struct PageTracker {
     }
 
     private mutating func move(to newPage: Page) {
+        if let page {
+            scan.pageMoved(from: page.pose, to: newPage.pose)
+        }
         page = newPage
         steadier = Steadier()
         nearbyProposal = nil
         farProposal = nil
         sizeProposal = nil
         foundProposal = nil
-        views = [] // They showed the page in its old place.
     }
 
     // MARK: - Following the page
@@ -254,15 +200,16 @@ struct PageTracker {
     mutating func follow(image: GrayImage, camera: CameraView, time: Double) {
         guard let page else { return }
 
-        sides = finder.findSides(of: page, in: image, camera: camera, searchDistance: Limits.search)
+        sides = finder.findSides(of: page, in: image, camera: camera, searchDistance: PageFitter.search)
         let view = PageSolver.View(camera: camera, sides: sides)
 
-        if !isMeasured, correctSize(view, time: time) { return }
+        if !isMeasured, !hasStandardSize, correctSize(view, time: time) { return }
 
         // One side alone could be the edge of a sleeve or a ruler.
         guard let (solution, usedSides) = place(page, in: view) else {
             status = .holding
             nearbyProposal = nil
+            scan.pause()
             searchTable(image: image, camera: camera, time: time)
             return
         }
@@ -274,6 +221,7 @@ struct PageTracker {
         if usedSides < sides.filter(\.isGood).count, lastShift >= Limits.smallShift {
             status = .holding
             nearbyProposal = nil
+            scan.pause()
             searchTable(image: image, camera: camera, time: time)
             return
         }
@@ -296,7 +244,7 @@ struct PageTracker {
         if lastShift < Limits.smallShift {
             nearbyProposal = nil
             correct(page, towards: solution.page)
-            collect(view)
+            collect(image: image, camera: camera)
         } else {
             steadier = Steadier()
             consider(solution.page, as: \.nearbyProposal, time: time)
@@ -381,10 +329,10 @@ struct PageTracker {
     /// Returns false if the corners belong to something else.
     mutating func check(_ rough: Page, image: GrayImage, camera: CameraView, time: Double) -> Bool {
         guard let page, let candidate = sameSheet(as: page, in: rough, image: image, camera: camera),
-              let fitted = fit(candidate, image: image, camera: camera, freedom: .place)
+              let fitted = fitter.fit(candidate, image: image, camera: camera, freedom: .place)
         else { return false }
 
-        if fitted.largestCornerDistance(to: page) > Limits.search / 2 {
+        if fitted.largestCornerDistance(to: page) > PageFitter.search / 2 {
             consider(fitted, as: \.farProposal, time: time)
         } else {
             farProposal = nil
@@ -407,7 +355,7 @@ struct PageTracker {
 
         if abs(scale - 1) > 0.03 {
             // Rough corners aren't exact enough to tell how far it was lifted.
-            guard let exact = fit(result, image: image, camera: camera, freedom: .placeAndSize),
+            guard let exact = fitter.fit(result, image: image, camera: camera, freedom: .placeAndSize),
                   let exactScale = self.scale(of: exact, comparedTo: page)
             else { return nil }
             // A sheet that looks 5% too large has come 5% closer to the camera.
@@ -447,6 +395,9 @@ struct PageTracker {
 
         if proposal.count >= Limits.looksBeforeMoving,
            time - proposal.firstSeen >= Limits.timeBeforeMoving {
+            if let page {
+                scan.pageMoved(from: page.pose, to: newPage.pose)
+            }
             page = newPage
             steadier = Steadier()
             // A far proposal outlives a near one: a lifted sheet also looks as
@@ -456,7 +407,6 @@ struct PageTracker {
                 farProposal = nil
                 sizeProposal = nil
             }
-            views = [] // They showed the page in its old place.
         }
     }
 
@@ -464,61 +414,14 @@ struct PageTracker {
 
     /// Keeps a view if it shows the page clearly from a new direction, and
     /// measures the page again with everything collected so far.
-    private mutating func collect(_ view: PageSolver.View) {
-        guard let page else { return }
-
-        if let first = pageAtFirstView, page.largestCornerDistance(to: first) > Limits.slideBetweenViews {
-            views = []
-        }
-        guard
-            views.count < Limits.mostViews,
-            view.sides.filter(\.isClear).count >= 3,
-            view.sides.allSatisfy(\.isGood),
-            views.allSatisfy({ angle(between: $0, and: view, at: page) > Limits.viewSpacing })
+    private mutating func collect(image: GrayImage, camera: CameraView) {
+        guard let page,
+              scan.add(sides, of: page, image: image, camera: camera, fitter: fitter),
+              let measured = scan.measure(page)
         else { return }
 
-        if views.isEmpty {
-            pageAtFirstView = page
-        }
-        views.append(view)
-
-        let span = views.flatMap { a in views.map { angle(between: a, and: $0, at: page) } }.max() ?? 0
-        guard views.count >= Self.viewsNeeded, span > Limits.viewSpan,
-              let solution = measure(page), solution.mismatch < Limits.mismatch
-        else { return }
-
-        self.page = solution.page
+        self.page = measured
         steadier = Steadier()
-        pageAtFirstView = solution.page
         isMeasured = true
-    }
-
-    /// The size only changes when it's based on at least as many views as before.
-    /// After the paper was moved, the first few views only place it.
-    private mutating func measure(_ page: Page) -> PageSolver.Solution? {
-        guard views.count >= viewsOfSize else {
-            return solver.solve(page, views: views, freedom: .placeAndDesk)
-        }
-        guard let measured = solver.solve(page, views: views, freedom: .everything) else { return nil }
-        if measured.mismatch < Limits.mismatch {
-            viewsOfSize = views.count
-        }
-        return withStandardSize(measured) ?? measured
-    }
-
-    /// Most sheets are Letter, A4 or another standard size. If one of them
-    /// explains the views about as well as the measured size, it's that one,
-    /// which also gives the height of the desk more exactly.
-    private func withStandardSize(_ measured: PageSolver.Solution) -> PageSolver.Solution? {
-        measured.page.nearbyStandardSizes(tolerance: Limits.sizeError)
-            .compactMap { solver.solve($0, views: views, freedom: .placeAndDesk) }
-            .filter { $0.mismatch < measured.mismatch * 1.25 + 0.15 }
-            .min { $0.mismatch < $1.mismatch }
-    }
-
-    private func angle(between a: PageSolver.View, and b: PageSolver.View, at page: Page) -> Float {
-        let toA = normalized(a.camera.position - page.pose.center)
-        let toB = normalized(b.camera.position - page.pose.center)
-        return Float(acos(Double(min(1, max(-1, dot(toA, toB))))) * 180 / .pi)
     }
 }

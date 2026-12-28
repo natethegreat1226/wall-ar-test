@@ -10,9 +10,9 @@ struct PageSearch {
     /// The table is searched this far from the page's last place, in metres.
     private let reach: Float = 0.45
     /// The size of one square of the view from above, in metres.
-    private let square: Float = 0.005
+    private let square: Float = 0.008
     /// Degrees between two tried directions.
-    private let turnStep = 4
+    private let turnStep = 5
     /// A larger step in brightness counts no more than this one, so that a
     /// black object doesn't outshine faint paper.
     private let largestStep: Float = 14

@@ -116,6 +116,9 @@ where Apple sees a hand.
 | `WallTracker` | Keeps the picture in place with the wall's own details |
 | `Steadier` | Turns many small measurements into calm corrections |
 | `EdgeFinder`, `PageSolver` | Find the paper's edges, and fit a page to them |
+| `PageFitter`, `PageScan` | Compare the page with a picture, and collect views from all sides to measure it |
+| `ScanGuide`, `PageOutline` | The drawing that shows where to hold the phone, and the frame around the page |
+| `CalmMessage` | Keeps messages on the screen long enough to read them |
 | `PageSearch` | Finds the page again when it was moved |
 | `HandMask` | Where Apple sees a hand on the page, and our own hand finding for iPhones without Apple's |
 | `Page`, `CameraView`, `PictureGeometry`, `Transforms` | The maths |

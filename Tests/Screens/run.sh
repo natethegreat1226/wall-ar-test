@@ -17,7 +17,7 @@ xcrun simctl bootstatus "$phone" | tail -1
 echo "started at $(date)"
 xcrun simctl install "$phone" build-screens/Build/Products/Debug-iphonesimulator/Screens.app
 
-for screen in start wall paper "wall table" "wall adjust" adjust style developer "developer shared" recorded; do
+for screen in start wall paper "wall table" "wall adjust" "scan" "scan holding" adjust style developer "developer shared" recorded; do
   xcrun simctl launch --terminate-running-process "$phone" com.traceoverlay.screens $screen > /dev/null
   sleep 4
   xcrun simctl io "$phone" screenshot --type=jpeg screen.jpg > /dev/null 2>&1

@@ -159,7 +159,7 @@ struct DeveloperView: View {
         let look = session.pageLook
         guard let page = look.page else { return ["page: \(look.status.rawValue)"] }
 
-        let size = look.isMeasured ? "measured" : "\(look.viewCount)/\(PageTracker.viewsNeeded) views"
+        let size = look.isMeasured ? "measured" : "\(look.viewCount)/\(PageScan.viewsNeeded) views"
         return [
             "page \(look.status.rawValue)",
             String(format: "%.1f x %.1f cm", page.width * 100, page.height * 100) + " \(size)",

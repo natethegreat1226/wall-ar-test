@@ -13,6 +13,8 @@ struct PageSolver {
     enum Freedom {
         /// Slide and turn on the desk.
         case place
+        /// Also the height of the desk, for a known size seen from one side.
+        case placeAndHeight
         /// Also the width and height. Used for the first fit.
         case placeAndSize
         /// Also the height of the desk and its tilt. Needs several views.
@@ -24,6 +26,7 @@ struct PageSolver {
         fileprivate var values: [Int] {
             switch self {
             case .place: return [0, 1, 2]
+            case .placeAndHeight: return [0, 1, 2, 5]
             case .placeAndSize: return [0, 1, 2, 3, 4]
             case .everything: return [0, 1, 2, 3, 4, 5, 6, 7]
             case .placeAndDesk: return [0, 1, 2, 5, 6, 7]

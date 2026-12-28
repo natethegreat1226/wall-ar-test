@@ -35,6 +35,7 @@ actor PageWorker {
         var shift: Float = 0
         var isMeasured = false
         var viewCount = 0
+        var scan = PageScan.State()
         /// The squares that are covered. Nil when hands weren't looked for.
         var covered: [Bool]?
         var coveredShare: Float = 0
@@ -118,7 +119,8 @@ actor PageWorker {
             output.shift = tracker.lastShift
         }
         output.isMeasured = tracker.isMeasured
-        output.viewCount = tracker.viewCount
+        output.viewCount = tracker.scan.viewCount
+        output.scan = tracker.scan.state
         output.milliseconds = Date().timeIntervalSince(start) * 1000
         return output
     }

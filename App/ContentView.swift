@@ -56,16 +56,49 @@ struct ContentView: View {
     // MARK: - Top
 
     private var statusBar: some View {
-        VStack(spacing: 4) {
-            Text(session.cameraIsBlocked ? "Camera is blocked" : session.trackingStatus)
-                .font(.headline)
-            Text(session.notice ?? instruction)
-                .font(.subheadline)
-                .multilineTextAlignment(.center)
+        CalmMessage(message: message) { message in
+            VStack(spacing: 4) {
+                Text(message.title)
+                    .font(.headline)
+                Text(message.text)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(10)
+            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal)
         }
-        .padding(10)
-        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal)
+    }
+
+    private var message: Message {
+        let situation = [
+            session.mode.rawValue, session.notice ?? "",
+            session.lastDrift.map { "\($0)" } ?? "",
+            "\(session.isPlaced) \(session.isFindingPage) \(session.isOpeningWall)",
+            "\(session.isSpotMarked) \(session.isLocked) \(session.cameraIsBlocked)",
+            "\(session.isScanning) \(session.pageLook.scan.doneZones.count)",
+        ].joined(separator: "|")
+        return Message(title: title, text: session.notice ?? instruction, situation: situation)
+    }
+
+    private var title: String {
+        if session.cameraIsBlocked { return "Camera is blocked" }
+        if session.isScanning, session.trackingStatus == "Good" { return scanTitle }
+        return session.trackingStatus
+    }
+
+    private var scanTitle: String {
+        let scan = session.pageLook.scan
+        guard let zone = scan.wantedZone else { return "Page found" }
+        if scan.isAtOpenZone {
+            return "Hold still"
+        }
+        switch zone {
+        case .front: return "Move to the front"
+        case .left: return "Move to the left side"
+        case .right: return "Move to the right side"
+        case .above: return "Hold the phone above the page"
+        }
     }
 
     private var instruction: String {
@@ -114,11 +147,15 @@ struct ContentView: View {
                     ? "The page is covered. The picture stays where it was."
                     : "The page's edges are hard to see. If the picture is off, tap Find page again."
             }
+            if session.isScanning {
+                return look.scan.isAtOpenZone
+                    ? "Keep the whole page in view."
+                    : "Keep the whole page in view while you move."
+            }
             if look.isMeasured {
                 return "On the page, \(session.pageSizeText(page))"
             }
-            return "On the page. Move around it to measure its exact size "
-                + "(\(min(look.viewCount, PageTracker.viewsNeeded)) of \(PageTracker.viewsNeeded) views)."
+            return "On the page. Its size is a guess. Move around it to measure it."
         }
         if session.target == .nothing {
             return "Aim at the table and move the phone slowly to the side."
@@ -141,6 +178,8 @@ struct ContentView: View {
             case .style: StylePanel(session: session)
             case .adjust: AdjustPanel(session: session)
             case .developer: DeveloperView(session: session)
+            case nil where session.isScanning:
+                ScanGuide(model: session.scanModel) { session.skipScan() }
             case nil: modeSwitch
             }
 

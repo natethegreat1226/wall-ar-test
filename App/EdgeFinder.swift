@@ -41,6 +41,8 @@ struct EdgeFinder {
         /// Distance from the expected edge, in pixels. Positive is off the page.
         var offset: Float
         var weight: Float
+        /// It stays darker behind the step, which a printed line doesn't.
+        var lasts: Bool
     }
 
     /// - Parameter searchDistance: how far from the expected edge to look, in metres.
@@ -108,7 +110,7 @@ struct EdgeFinder {
             guard let steps else { continue }
 
             side.isVisible[place] = false
-            candidates += steps.map { Candidate(place: place, offset: $0.offset, weight: $0.weight) }
+            candidates += steps.map { Candidate(place: place, offset: $0.offset, weight: $0.weight, lasts: $0.lasts) }
         }
 
         for candidate in pointsOnBestLine(candidates, reach: reach, padHeight: padHeight) {
@@ -126,7 +128,7 @@ struct EdgeFinder {
         outward: Pixel,
         reach: Float,
         image: GrayImage
-    ) -> [(offset: Float, weight: Float)]? {
+    ) -> [(offset: Float, weight: Float, lasts: Bool)]? {
         let count = Int(reach) * 2 + 1
         var brightness: [Float] = []
         brightness.reserveCapacity(count)
@@ -152,7 +154,7 @@ struct EdgeFinder {
             drops[i] = (inside - outside) / 3
         }
 
-        var steps: [(offset: Float, weight: Float)] = []
+        var steps: [(offset: Float, weight: Float, lasts: Bool)] = []
         for i in 3..<(count - 3) {
             let isPeak = drops[i] >= drops[i - 1] && drops[i] > drops[i + 1]
             guard isPeak, drops[i] >= smallestStep else { continue }
@@ -164,7 +166,8 @@ struct EdgeFinder {
             let shift = curve < -0.001 ? (drops[i - 1] - drops[i + 1]) / (2 * curve) : 0
             steps.append((
                 offset: Float(i - Int(reach)) + min(0.5, max(-0.5, shift)),
-                weight: (1 + min(1, drops[i] / 40)) * (lasts ? 1 : thinLineWeight)
+                weight: (1 + min(1, drops[i] / 40)) * (lasts ? 1 : thinLineWeight),
+                lasts: lasts
             ))
         }
         return Array(steps.sorted { $0.weight > $1.weight }.prefix(3))
@@ -196,13 +199,24 @@ struct EdgeFinder {
 
         // A pad of paper shows two lines: the edge of the top sheet and, a bit
         // further out, the foot of the pad. The top sheet is the one that counts.
+        // A frame printed near the edge isn't a sheet: behind it comes paper again.
         let further = candidates.filter { candidate in
-            !line.points.contains { $0.place == candidate.place && $0.offset <= candidate.offset + 2.5 }
+            candidate.lasts && !line.points.contains { $0.place == candidate.place && $0.offset <= candidate.offset + 2.5 }
         }
         let inner = bestLine(further, reach: reach)
         let distance = line.offsetAtMiddle - inner.offsetAtMiddle
         if inner.score > line.score * 0.6, inner.points.count >= 20, distance > 2.5, distance < padHeight {
             line = inner
+        }
+
+        // The other way round: a thin line with a real edge further out was
+        // printed on the paper.
+        if line.points.filter(\.lasts).count * 2 < line.points.count {
+            let beyond = candidates.filter { $0.lasts && $0.offset > line.offsetAtMiddle + 2.5 }
+            let edge = bestLine(beyond, reach: reach)
+            if edge.points.count >= 14 {
+                line = edge
+            }
         }
 
         // Keep one step for each place.

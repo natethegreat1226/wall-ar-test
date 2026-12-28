@@ -15,6 +15,9 @@ let clip = try JSONDecoder().decode(TestClip.self, from: Data(contentsOf: URL(fi
 let frames = try Data(contentsOf: URL(fileURLWithPath: arguments[2]), options: .alwaysMapped)
 let width = 1920
 let height = 1440
+/// The paper's true size, to compare with. Letter unless another one is given.
+let trueWidth = arguments.count > 5 ? Float(arguments[4])! / 1000 : 0.2159
+let trueHeight = arguments.count > 5 ? Float(arguments[5])! / 1000 : 0.2794
 
 /// Column `index` of a 4 x 4 matrix.
 func column(_ index: Int, of matrix: [Float]) -> Vector {
@@ -58,10 +61,12 @@ func millimetres(_ a: Page, _ b: Page, in view: CameraView) -> Float {
     return (distances.max() ?? .nan) / view.pixelsPerMetre(at: b.pose.center) * 1000
 }
 
+let fitter = PageFitter()
 var tracker = PageTracker()
 var log = ""
 var searchTimes: [Double] = []
 var followTimes: [Double] = []
+var sidesSaved: Set<PageScan.Zone> = []
 
 for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil && picture.page != nil {
     let view = camera(of: picture)
@@ -71,15 +76,27 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
         let image = GrayImage(pixels: start, width: width, height: height, bytesPerRow: width)
 
         if tracker.page == nil {
-            tracker = PageTracker(knownPage: recorded)
+            // Rough corners, as Vision finds them on the phone.
+            var rough = recorded
+            rough.width = trueWidth * 0.99
+            rough.height = trueHeight * 0.98
+            // The recorded page may end at a line printed below the upper edge.
+            rough.pose.center += rough.pose.up * ((trueHeight - recorded.height) / 2)
+            rough.pose.center += Vector(0.004, -0.005, 0)
+            _ = tracker.start(with: rough, image: image, camera: view)
         }
+        guard tracker.page != nil else { return }
         var before = Date()
         tracker.follow(image: image, camera: view, time: picture.time)
         followTimes.append(Date().timeIntervalSince(before) * 1000)
 
+        var reference = tracker.page!
+        reference.width = trueWidth
+        reference.height = trueHeight
+
         // The best place on the whole table, no matter where the page was.
         before = Date()
-        let found = tracker.search(from: recorded, image: image, camera: view)
+        let found = fitter.search(for: reference, image: image, camera: view)
         searchTimes.append(Date().timeIntervalSince(before) * 1000)
 
         let page = tracker.page!
@@ -87,10 +104,15 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
             page.map { $0.corners.compactMap(view.pixel).map { "\($0.x),\($0.y)" }.joined(separator: " ") } ?? "-"
         }
         log += "\(index);\(picture.time);\(text(recorded));\(text(page));\(text(found?.page))\n"
+        for zone in tracker.scan.state.doneZones.subtracting(sidesSaved) {
+            print(String(format: "%5.2f s  side saved: %@", picture.time, zone.rawValue))
+        }
+        sidesSaved = tracker.scan.state.doneZones
         let seen = tracker.sides.map { String($0.points.count) }.joined(separator: "/")
         print(String(
-            format: "%3d %5.2f s  phone %5.1f mm (%@)  now %5.1f mm (%@, %@, shift %.1f)  found %@",
-            index, picture.time,
+            format: "%3d %5.2f s %@ %.0fx%.0f  phone %5.1f mm (%@)  now %5.1f mm (%@, %@, shift %.1f)  found %@",
+            index, picture.time, tracker.isMeasured ? "measured" : "\(tracker.scan.viewCount) views",
+            page.width * 1000, page.height * 1000,
             found.map { millimetres(recorded, $0.page, in: view) } ?? .nan, picture.pageStatus ?? "",
             found.map { millimetres(page, $0.page, in: view) } ?? .nan, tracker.status.rawValue, seen, tracker.lastShift * 1000,
             found.map { "\($0.points) points, \($0.mismatch) px" } ?? "nothing"
@@ -103,4 +125,5 @@ if arguments.count > 3 {
 followTimes.sort()
 searchTimes.sort()
 print("size \(tracker.page!.width) x \(tracker.page!.height)")
+print("saved sides: \(tracker.scan.state.doneZones.map(\.rawValue).sorted())")
 print("ms: follow \(followTimes[followTimes.count / 2]), at most \(followTimes.last!); search \(searchTimes[searchTimes.count / 2])")
