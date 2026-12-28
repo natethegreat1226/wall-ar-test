@@ -18,7 +18,7 @@ struct ScanGuide: View {
     var body: some View {
         VStack(spacing: 2) {
             ScanDrawing(state: model.state, phone: model.phone)
-                .frame(height: 158)
+                .frame(height: 176)
                 .accessibilityElement()
                 .accessibilityLabel("Views of the page")
                 .accessibilityValue(spokenState)
@@ -60,7 +60,7 @@ private struct ScanDrawing: View {
         init(in size: CGSize) {
             width = min(size.width * 0.36, 135)
             depth = width * 0.3
-            height = width * 0.75
+            height = width * 0.68
             middle = CGPoint(x: size.width / 2, y: height + 16)
         }
 
