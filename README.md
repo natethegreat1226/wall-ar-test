@@ -113,7 +113,7 @@ where Apple sees a hand.
 | `PageWorker` | Runs the page and hand finding in the background |
 | `PageDetector` | First rough search for the page, with Apple's Vision library |
 | `PageTracker` | Measures and follows the page |
-| `WallTracker` | Keeps the picture in place with the wall's own details |
+| `WallTracker` | Keeps the picture in place with details of the wall, or with print and lines on the paper |
 | `Steadier` | Turns many small measurements into calm corrections |
 | `EdgeFinder`, `PageSolver` | Find the paper's edges, and fit a page to them |
 | `PageFitter`, `PageScan` | Compare the page with a picture, and collect views from all sides to measure it |

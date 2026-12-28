@@ -81,7 +81,21 @@ extension Desk {
 }
 
 /// Films the page. `hand` is a strip that covers the page from the lower right.
-func film(_ page: Page, _ camera: CameraView, handWidth: Float = 0, handBrightness: Float = 150, covering edge: SlidingEdge? = nil, on desk: Desk = .wood) -> [UInt8] {
+/// Squared paper with a few blocks of print near the upper side.
+func printed(at spot: PicturePose.Spot, on page: Page) -> Float {
+    func isNearLine(_ value: Float) -> Bool {
+        abs(value / 0.005 - (value / 0.005).rounded()) * 0.005 < 0.0003
+    }
+    let below = page.height / 2 - spot.up
+    if below > 0.015, below < 0.03, spot.right > -0.05, spot.right < 0.06 {
+        return Int((spot.right + 1) / 0.011) % 3 == 0 || below > 0.026 ? 205 : 50
+    }
+    // The squares end before the paper does.
+    guard abs(spot.right) < page.width / 2 - 0.007, below > 0.007, below < page.height - 0.007 else { return 205 }
+    return isNearLine(spot.right) || isNearLine(spot.up) ? 170 : 205
+}
+
+func film(_ page: Page, _ camera: CameraView, handWidth: Float = 0, handBrightness: Float = 150, covering edge: SlidingEdge? = nil, isPrinted: Bool = false, on desk: Desk = .wood) -> [UInt8] {
     var pixels = [UInt8](repeating: 0, count: imageWidth * imageHeight)
     for y in 0..<imageHeight {
         for x in 0..<imageWidth {
@@ -94,6 +108,7 @@ func film(_ page: Page, _ camera: CameraView, handWidth: Float = 0, handBrightne
                     brightness = 205
                     let ringDistance = abs((spot.right * spot.right + spot.up * spot.up).squareRoot() - 0.06)
                     if ringDistance < 0.0008 { brightness = 60 }
+                    if isPrinted { brightness = min(brightness, printed(at: spot, on: page)) }
                 }
                 // The arm runs from the lower right corner to the middle.
                 let alongArm = (spot.right - spot.up) * 0.7071

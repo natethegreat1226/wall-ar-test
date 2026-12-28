@@ -8,19 +8,27 @@ import Foundation
 /// patches of the wall around the picture and checks whether they are still
 /// where they belong. On a bare wall there is nothing to check, so it does
 /// nothing.
+///
+/// PageTracker uses it too, for the print and the lines on a sheet of paper.
 struct WallTracker {
     /// The last correction that the patches asked for, in metres.
     private(set) var lastShift: Float = 0
     /// How many patches agreed in the last look.
     private(set) var matchCount = 0
+    /// How many of them look like nothing else around them. The squares on
+    /// squared paper all look the same, so they can't tell where the paper is.
+    private(set) var uniqueMatchCount = 0
     /// How many patches are known to lie on the wall.
     var provenCount: Int { patches.filter(\.isProven).count }
 
     private enum Limits {
         /// How far around the board's middle patches are used, in metres.
         static let reach: Float = 0.35
+        /// How far apart patches are. On paper they overlap, to have enough.
+        static let paperSpacing: Float = 0.035
         static let patchSize: Float = 0.05
         static let mostPatches = 24
+        static let mostPatchesOnPaper = 32
         /// How far a patch is looked for, in metres.
         static let search: Float = 0.042
         /// The smallest likeness that counts. 1 is exactly the same.
@@ -38,6 +46,34 @@ struct WallTracker {
         static let mostFailures = 15
         /// The same for a proven patch. A hand may cover it for a while.
         static let mostProvenFailures = 200
+        /// On paper, a hand covers patches for much longer.
+        static let mostProvenFailuresOnPaper = 900
+        /// Patches on paper only have to stay put for this many looks, because
+        /// it's known where the paper is.
+        static let looksToProveOnPaper = 15
+        /// On paper, a shift up to this size is made at once if many patches
+        /// agree. Beyond it, squared paper could look the same one square on.
+        static let quickShift: Float = 0.0025
+        static let matchesForQuickShift = 5
+        /// How far all patches together are looked for on paper.
+        /// A pattern that fits this well in a second place is a repeating one.
+        static let repeatingLikeness: Float = 0.75
+        /// Room for the unique patches, which count more.
+        static let mostRepeating = 14
+        static let patchesToCheck = 8
+        static let paperSearch: Float = 0.015
+        static let looksBeforeRepairOnPaper = 2
+    }
+
+    /// Half the width and height of the paper that the patches lie on. Nil on a wall.
+    private let paper: SIMD2<Float>?
+
+    init() { paper = nil }
+
+    /// Only uses patches on a sheet of this size.
+    init(paperWidth: Float, height: Float) {
+        // The rim often curls up, so it's left out.
+        paper = SIMD2(paperWidth, height) / 2 - 0.005
     }
 
     /// A small square of the wall, and how it looks.
@@ -60,7 +96,9 @@ struct WallTracker {
         /// The directions it was seen from while it lay in the right place.
         var directions: [Vector] = []
         var isProven = false
+        var isUnique = true
         var failures = 0
+        var successes = 0
     }
 
     private struct Match {
@@ -69,10 +107,19 @@ struct WallTracker {
         var patch: Int
     }
 
+    /// What most patches say.
+    private struct Agreement {
+        var shift: Shift
+        var count: Int
+        var uniqueCount: Int
+    }
+
     private var patches: [Patch] = []
     private var steadier = Steadier()
     private var slips: [Shift] = []
     private var lookNumber = 0
+    /// The paper was moved, so the patches may be a few millimetres off.
+    private var isUnsure = false
 
     /// Compares the wall with what it looked like.
     /// - Parameter camera: the camera's place relative to the board. The board
@@ -81,13 +128,20 @@ struct WallTracker {
     mutating func look(image: GrayImage, camera: CameraView) -> Shift? {
         lookNumber += 1
         matchCount = 0
+        uniqueMatchCount = 0
         lastShift = 0
 
-        var matches = findPatches(near: .zero, image: image, camera: camera)
-        var wall = agreement(among: matches)
-        if wall == nil, provenCount >= Limits.fewestMatches, lookNumber % 3 == 0 {
-            matches = searchPatches(image: image, camera: camera)
+        var matches: [Match] = []
+        var wall: Agreement?
+        if paper == nil {
+            matches = findPatches(near: .zero, image: image, camera: camera)
             wall = agreement(among: matches)
+            if wall == nil, provenCount >= Limits.fewestMatches, lookNumber % 3 == 0 {
+                matches = searchPatches(image: image, camera: camera)
+                wall = agreement(among: matches)
+            }
+        } else {
+            (matches, wall) = lookOnPaper(image: image, camera: camera)
         }
 
         let isInPlace = wall.map { $0.shift.size < 0.0015 } ?? (provenCount < Limits.fewestMatches)
@@ -100,12 +154,50 @@ struct WallTracker {
         guard let wall else { return nil }
 
         matchCount = wall.count
+        uniqueMatchCount = wall.uniqueCount
         lastShift = wall.shift.size
         return correction(for: wall.shift)
     }
 
+    /// Squares alone can't tell a larger shift from one square less.
+    private func isConvincing(_ wall: Agreement?) -> Bool {
+        guard let wall else { return false }
+        return wall.count >= Limits.matchesForQuickShift
+            && (wall.uniqueCount > 1 || wall.shift.size < Limits.quickShift)
+    }
+
+    /// On paper, all patches together decide where it is, from time to time and
+    /// whenever the last look wasn't sure.
+    private mutating func lookOnPaper(image: GrayImage, camera: CameraView) -> ([Match], Agreement?) {
+        // While a slip is being looked at, the patches are where they were found.
+        var place = slips.last.map { SIMD2($0.right, $0.up) } ?? .zero
+        if provenCount >= Limits.fewestMatches, lookNumber % (isUnsure ? 2 : 5) == 0,
+           let found = searchTogether(image: image, camera: camera) {
+            let distance = ((found - place) * (found - place)).sum().squareRoot()
+            // Closer than half a square, the patches find it better themselves.
+            if distance > Limits.quickShift { place = found }
+        }
+        let matches = findPatches(near: place, image: image, camera: camera)
+        let wall = agreement(among: matches)
+        isUnsure = !isConvincing(wall)
+        return (matches, isUnsure ? nil : wall)
+    }
+
+    /// Tells that the paper was put somewhere else by other means.
+    mutating func paperWasMoved() {
+        isUnsure = true
+        slips = []
+        steadier = Steadier()
+    }
+
     private mutating func correction(for shift: Shift) -> Shift? {
-        guard shift.size > Limits.slip else {
+        if paper != nil, matchCount >= Limits.matchesForQuickShift,
+           shift.size > Limits.quickShift / 2, shift.size < Limits.quickShift {
+            slips = []
+            steadier = Steadier()
+            return shift
+        }
+        guard shift.size > (paper == nil ? Limits.slip : Limits.quickShift) else {
             slips = []
             return steadier.step(towards: shift)
         }
@@ -113,7 +205,8 @@ struct WallTracker {
             slips = []
         }
         slips.append(shift)
-        guard slips.count >= Limits.looksBeforeRepair else { return nil }
+        guard slips.count >= (paper == nil ? Limits.looksBeforeRepair : Limits.looksBeforeRepairOnPaper)
+        else { return nil }
 
         slips = []
         steadier = Steadier()
@@ -158,6 +251,33 @@ struct WallTracker {
             matches.append(Match(middle: patch.middle, shift: shift, patch: index))
         }
         return matches
+    }
+
+    /// Looks for the one place where all proven patches together fit best. On
+    /// squared paper, a single patch fits one square further on just as well.
+    private func searchTogether(image: GrayImage, camera: CameraView) -> SIMD2<Float>? {
+        let proven = patches.filter(\.isProven)
+        let step = Patch.cellSize
+        let count = Int(Limits.paperSearch / step)
+        var best: (score: Float, place: SIMD2<Float>)?
+        for y in -count...count {
+            for x in -count...count {
+                let place = SIMD2(Float(x), Float(y)) * step
+                var score: Float = 0
+                for patch in proven {
+                    guard let seen = read(patch.middle + place, image: image, camera: camera, every: 2),
+                          let likeness = likeness(of: patch, to: seen, every: 2)
+                    else { continue }
+                    score += max(0, likeness)
+                }
+                // Between equals, the nearest place is the most likely.
+                score *= 1 - 0.1 * Float(x * x + y * y).squareRoot() / Float(count)
+                if score > (best?.score ?? 0.4 * Float(Limits.fewestMatches)) {
+                    best = (score, place)
+                }
+            }
+        }
+        return best?.place
     }
 
     /// Slides a patch until it looks most like the picture (Lucas-Kanade).
@@ -213,7 +333,7 @@ struct WallTracker {
 
     /// What most proven patches have in common. Something in front of a patch
     /// gives another answer, and is outvoted.
-    private func agreement(among matches: [Match]) -> (shift: Shift, count: Int)? {
+    private func agreement(among matches: [Match]) -> Agreement? {
         let proven = matches.filter { patches[$0.patch].isProven }
         guard proven.count >= Limits.fewestMatches else { return nil }
 
@@ -242,7 +362,10 @@ struct WallTracker {
         // Patches close together can't tell a turn from noise.
         let turn = (spread / count).squareRoot() > 0.08 ? turning / spread : 0
         // The board turns around its own middle, not around the patches'.
-        return (Shift(right: shift.x + turn * middle.y, up: shift.y - turn * middle.x, turn: turn), agreeing.count)
+        return Agreement(
+            shift: Shift(right: shift.x + turn * middle.y, up: shift.y - turn * middle.x, turn: turn),
+            count: agreeing.count, uniqueCount: agreeing.filter { patches[$0.patch].isUnique }.count
+        )
     }
 
     // MARK: - Learning the wall
@@ -254,7 +377,7 @@ struct WallTracker {
         for index in patches.indices where !matches.contains(where: { $0.patch == index }) {
             let patch = patches[index]
             let direction = normalized(camera.position - Vector(patch.middle.x, patch.middle.y, 0))
-            let isSeenAnew = patch.directions.first.map { dot($0, direction) < cos(Limits.provingAngle) } ?? true
+            let isSeenAnew = paper != nil || patch.directions.first.map { dot($0, direction) < cos(Limits.provingAngle) } ?? true
             if isSeenAnew, read(patch.middle, image: image, camera: camera, every: 10) != nil {
                 patches[index].failures += 1
             }
@@ -273,39 +396,94 @@ struct WallTracker {
                 patches[match.patch].directions.append(direction)
             }
             patches[match.patch].failures = 0
+            patches[match.patch].successes += 1
+            if paper != nil, patches[match.patch].successes >= Limits.looksToProveOnPaper {
+                patches[match.patch].isProven = true
+            }
             if seenFrom.contains(where: { dot($0, direction) < cos(Limits.provingAngle) }) {
                 patches[match.patch].isProven = true
             }
         }
-        patches.removeAll { $0.failures > ($0.isProven ? Limits.mostProvenFailures : Limits.mostFailures) }
+        let mostProven = paper == nil ? Limits.mostProvenFailures : Limits.mostProvenFailuresOnPaper
+        patches.removeAll { $0.failures > ($0.isProven ? mostProven : Limits.mostFailures) }
     }
 
     /// Remembers new patches where the wall has enough detail.
     private mutating func learnPatches(image: GrayImage, camera: CameraView) {
-        guard patches.count < Limits.mostPatches else { return }
+        let mostPatches = paper == nil ? Limits.mostPatches : Limits.mostPatchesOnPaper
+        guard patches.count < mostPatches else { return }
 
         // From very far or very low, a patch is too blurry to remember.
         let isCloseEnough = camera.pixelsPerMetre(at: .zero) * Patch.cellSize > 1.5
         let isSteep = normalized(camera.position).z > 0.6
         guard isCloseEnough, isSteep else { return }
 
-        let count = Int(Limits.reach / Limits.patchSize)
+        // Patches have to lie on the paper with all their corners.
+        let most = paper.map { (($0 - Limits.patchSize / 2) / Limits.paperSpacing).rounded(.toNearestOrAwayFromZero) }
+            ?? SIMD2(repeating: Limits.reach / Limits.patchSize)
+        guard most.min() >= 1 else { return }
+        let (columns, rows) = (Int(most.x), Int(most.y))
         var found: [Patch] = []
-        for row in -count...count {
-            for column in -count...count
+        for row in -rows...rows {
+            for column in -columns...columns
             where !patches.contains(where: { $0.row == row && $0.column == column }) {
                 if let patch = makePatch(column: column, row: row, image: image, camera: camera) {
                     found.append(patch)
                 }
             }
         }
-        // Close to the picture they are the most useful.
-        found.sort { ($0.middle * $0.middle).sum() < ($1.middle * $1.middle).sum() }
-        patches += found.prefix(min(6, Limits.mostPatches - patches.count))
+        if paper == nil {
+            // Close to the picture they are the most useful.
+            found.sort { ($0.middle * $0.middle).sum() < ($1.middle * $1.middle).sum() }
+        } else {
+            found.sort { $0.strength > $1.strength }
+            // Finding out takes time, so every look checks a few others.
+            if found.count > Limits.patchesToCheck {
+                let start = lookNumber / 5 * Limits.patchesToCheck % found.count
+                found = Array((found[start...] + found[..<start]).prefix(Limits.patchesToCheck))
+            }
+            for i in found.indices {
+                found[i].isUnique = isUnique(found[i], image: image, camera: camera)
+            }
+            let room = max(0, Limits.mostRepeating - patches.filter { !$0.isUnique }.count)
+            found = found.filter(\.isUnique) + found.filter { !$0.isUnique }.prefix(room)
+        }
+        patches += found.prefix(min(6, mostPatches - patches.count))
+    }
+
+    /// False if the patch fits again a few millimetres further on, as the
+    /// squares of squared paper do.
+    private func isUnique(_ patch: Patch, image: GrayImage, camera: CameraView) -> Bool {
+        let reach = 4
+        let size = 2 * reach + 1
+        var fits = [Float](repeating: 0, count: size * size)
+        for y in 0..<size {
+            for x in 0..<size {
+                let place = patch.middle + SIMD2(Float(x - reach), Float(y - reach)) * Patch.cellSize
+                guard let seen = read(place, image: image, camera: camera, every: 2) else { continue }
+                fits[y * size + x] = likeness(of: patch, to: seen, every: 2) ?? 0
+            }
+        }
+        // Around the right place the likeness falls off. If it rises again
+        // somewhere else, the pattern repeats.
+        for y in 1..<(size - 1) {
+            for x in 1..<(size - 1) where max(abs(x - reach), abs(y - reach)) > 1 {
+                let fit = fits[y * size + x]
+                let around = [-1, 0, 1].flatMap { dy in [-1, 0, 1].map { fits[(y + dy) * size + x + $0] } }
+                if fit > Limits.repeatingLikeness, fit >= around.max()! { return false }
+            }
+        }
+        return true
     }
 
     private func makePatch(column: Int, row: Int, image: GrayImage, camera: CameraView) -> Patch? {
-        let middle = SIMD2(Float(column), Float(row)) * Limits.patchSize
+        var middle = SIMD2(Float(column), Float(row)) * Limits.patchSize
+        if let paper {
+            // Spread evenly up to the rim, where the print often is.
+            let space = paper - Limits.patchSize / 2
+            let count = (space / Limits.paperSpacing).rounded(.toNearestOrAwayFromZero)
+            middle = SIMD2(Float(column), Float(row)) * space / count
+        }
         let corners: [SIMD2<Float>] = [SIMD2(-1, -1), SIMD2(1, -1), SIMD2(1, 1), SIMD2(-1, 1)]
         let isVisible = corners.allSatisfy { corner in
             let place = middle + corner * Limits.patchSize * 0.7

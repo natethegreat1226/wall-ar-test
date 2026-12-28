@@ -152,16 +152,8 @@ struct PageScan {
     /// The paper was moved over the table. The phone's old places are moved
     /// along with it, so that the views still show the page where it is.
     mutating func pageMoved(from old: PicturePose, to new: PicturePose) {
-        func moved(_ direction: Vector) -> Vector {
-            new.right * dot(direction, old.right) + new.up * dot(direction, old.up)
-                + new.normal * dot(direction, old.normal)
-        }
         for i in views.indices {
-            let camera = views[i].camera
-            views[i].camera.position = new.center + moved(camera.position - old.center)
-            views[i].camera.right = moved(camera.right)
-            views[i].camera.down = moved(camera.down)
-            views[i].camera.forward = moved(camera.forward)
+            views[i].camera = views[i].camera.carried(from: old, to: new)
         }
     }
 

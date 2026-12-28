@@ -51,6 +51,24 @@ struct PicturePose {
 }
 
 extension PicturePose {
+    /// A direction seen from another pose, turned along with it to this one.
+    func direction(_ direction: Vector, from old: PicturePose) -> Vector {
+        right * dot(direction, old.right) + up * dot(direction, old.up)
+            + normal * dot(direction, old.normal)
+    }
+
+    /// This pose after something it's fixed to was moved.
+    func carried(from old: PicturePose, to new: PicturePose) -> PicturePose {
+        PicturePose(
+            center: new.center + new.direction(center - old.center, from: old),
+            right: new.direction(right, from: old),
+            up: new.direction(up, from: old),
+            normal: new.direction(normal, from: old)
+        )
+    }
+}
+
+extension PicturePose {
     /// Works out how a picture should sit on a surface.
     ///
     /// On a wall the picture stands upright, using gravity. On a floor or a

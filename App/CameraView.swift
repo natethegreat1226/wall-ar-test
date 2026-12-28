@@ -29,6 +29,17 @@ struct CameraView {
         return normalized(forward + right * slope.x + down * slope.y)
     }
 
+    /// The same view of something that was moved from one place to another,
+    /// together with the camera.
+    func carried(from old: PicturePose, to new: PicturePose) -> CameraView {
+        var result = self
+        result.position = new.center + new.direction(position - old.center, from: old)
+        result.right = new.direction(right, from: old)
+        result.down = new.direction(down, from: old)
+        result.forward = new.direction(forward, from: old)
+        return result
+    }
+
     /// How many pixels one metre covers at the distance of `point`.
     func pixelsPerMetre(at point: Vector) -> Float {
         focalLength.x / max(0.01, dot(point - position, forward))

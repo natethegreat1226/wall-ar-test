@@ -191,4 +191,45 @@ for _ in 0..<12 { follow(film(pushedScan, high), high) }
 check(tracker.scan.state.isComplete && tracker.scan.viewCount >= viewsBefore, "scan: a pushed page keeps its views")
 check(millimetres(tracker.page, from: pushedScan) < 1.5, "scan: \(millimetres(tracker.page, from: pushedScan)) mm off after the push")
 
+// Squared paper with print. A hand's shadow creeps in at the right side.
+let squared = pageOnDesk(turn: 5)
+tracker = PageTracker()
+_ = withImage(film(squared, scanStart, isPrinted: true)) { tracker.start(with: squared, image: $0, camera: scanStart) }
+for angle in stride(from: Float(-20), through: 20, by: 5) {
+    let view = camera(angleAround: angle, height: 0.4, distance: 0.35)
+    for _ in 0..<2 { follow(film(squared, view, isPrinted: true), view) }
+}
+for _ in 0..<25 { follow(film(squared, still, isPrinted: true), still) }
+check(tracker.isMeasured, "print: the page is measured")
+let settled = tracker.page!
+worst = 0
+for step in 0..<30 {
+    let shadow = SlidingEdge(from: squared.width / 2 - Float(min(step, 20)) * 0.0004)
+    let picture = film(squared, still, covering: shadow, isPrinted: true)
+    clock += 0.1
+    withImage(picture) { tracker.follow(image: $0, camera: still, time: clock, isTouched: true) }
+    worst = max(worst, millimetres(tracker.page, from: settled))
+}
+check(worst < 0.4, "print: a shadow at the edge pulls the page by \(worst) mm")
+// It's pushed one square on, which looks nearly the same, and then further.
+for (name, place) in [
+    ("one square", pageOnDesk(x: 0.005, turn: 5)), ("three squares", pageOnDesk(x: 0.005, z: 0.015, turn: 5)),
+    ("far", pageOnDesk(x: -0.05, z: 0.03, turn: -9)),
+] {
+    for _ in 0..<12 { follow(film(place, still, isPrinted: true), still) }
+    check(millimetres(tracker.page, from: place) < 1, "print: \(millimetres(tracker.page, from: place)) mm off after a push, \(name)")
+}
+// After a push of three squares, the lines can look like all four edges. That
+// depends on the camera noise, so it's tried a few times.
+let measured = tracker
+worst = 0
+for _ in 0..<6 {
+    tracker = measured
+    for place in [pageOnDesk(x: 0.005, turn: 5), pageOnDesk(x: 0.005, z: 0.015, turn: 5)] {
+        for _ in 0..<12 { follow(film(place, still, isPrinted: true), still) }
+        worst = max(worst, millimetres(tracker.page, from: place))
+    }
+}
+check(worst < 1, "print: at most \(worst) mm off after six more pushes")
+
 exit(failures == 0 ? 0 : 1)

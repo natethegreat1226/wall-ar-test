@@ -51,6 +51,17 @@ struct PageTracker {
 
     private var steadier = Steadier()
 
+    /// Print and lines on the paper. They keep the picture still while a hand
+    /// or its shadow changes how the edges look. On blank paper there are none.
+    private var marks: WallTracker?
+    /// When the marks were last in place.
+    private var marksSeen = -Double.infinity
+    /// Where the paper was when the marks were seen, kept up to date with them.
+    /// The edges may still move the page a little against its marks.
+    private var marksPose = PicturePose(
+        center: .zero, right: Vector(1, 0, 0), up: Vector(0, 1, 0), normal: Vector(0, 0, 1)
+    )
+
     /// Until when a page that is being pushed is followed without waiting.
     private var movingUntil = -Double.infinity
     /// How fast the paper is being pushed, per second.
@@ -60,6 +71,8 @@ struct PageTracker {
     /// When the page was last seen clearly.
     private var lastSeen = -Double.infinity
     private var lastSearch = -Double.infinity
+    /// Since when the edges haven't come to rest.
+    private var restlessSince: Double?
     /// Searches since the page was last seen.
     private var searchesInVain = 0
     /// From `searchTable`: the page was found somewhere else.
@@ -69,6 +82,15 @@ struct PageTracker {
         /// Corrections below this are drift and applied smoothly. Larger ones
         /// mean that the paper was moved.
         static let smallShift: Float = 0.004
+        /// While this many marks are in place, the paper hasn't moved.
+        static let marksToHold = 5
+        static let uniqueMarksToHold = 2
+        /// Seconds without marks after which unique ones are needed again.
+        static let marksPause = 0.25
+        static let marksInPlace: Float = 0.0025
+        /// How much of a correction the edges may make then, in one look.
+        static let edgesNextToMarks: Float = 0.2
+        static let edgesNextToHand: Float = 0.004
         /// A size that is off by more than this was a wrong first fit.
         static let wrongSize: Float = 0.003
         static let mismatch: Float = 2.0
@@ -88,11 +110,16 @@ struct PageTracker {
         static let slowSearchInterval = 0.4
         /// A place on the table needs this many edge points, of 160.
         static let pointsToBelieve = 110
+        static let pointsToSpare = 20
         /// With fewer than this, the page may not be where it was.
         static let pointsWhenGone = 80
         /// Seconds that a place must be seen if it doesn't touch the old one.
         /// It could be another sheet, while an arm covers this one.
         static let timeBeforeJumping = 0.8
+        /// Lines on squared paper can look like all four edges. Then the page
+        /// keeps jumping by more than this, for longer than this.
+        static let restlessShift: Float = 0.002
+        static let timeUntilRestless = 0.3
         /// A new place must be seen this often and for this many seconds.
         static let looksBeforeMoving = 3
         static let timeBeforeMoving = 0.4
@@ -140,6 +167,7 @@ struct PageTracker {
             normal: Vector(0, 0, 1)
         )
         scan = PageScan()
+        marks = nil
         steadier = Steadier()
         nearbyProposal = nil
         farProposal = nil
@@ -153,7 +181,9 @@ struct PageTracker {
     /// The page isn't where it was, so somebody may have moved it. Moves the
     /// page and returns true if it can be seen clearly in another place.
     @discardableResult
-    private mutating func searchTable(image: GrayImage, camera: CameraView, time: Double) -> Bool {
+    private mutating func searchTable(
+        image: GrayImage, camera: CameraView, time: Double, isRestless: Bool = false
+    ) -> Bool {
         let interval = foundProposal == nil && searchesInVain > 5
             ? Limits.slowSearchInterval : Limits.searchInterval
         let isMoving = time < movingUntil
@@ -178,7 +208,11 @@ struct PageTracker {
             push(to: near.page, time: time)
             return true
         }
-        guard let found = fitter.search(for: page, image: image, camera: camera), isBelievable(found)
+        // Where lines look like edges, the old place shows as many points as the
+        // right one, but they fit together less well.
+        guard let found = fitter.search(for: page, image: image, camera: camera),
+              isBelievable(found) || isRestless && found.mismatch < mismatch / 2
+                && isBelievable(found, pointsMore: -Limits.pointsToSpare)
         else { return false } // One bad picture doesn't undo what was seen before.
 
         // A page that is still being pushed is a bit further on in every look.
@@ -227,21 +261,64 @@ struct PageTracker {
     }
 
     private mutating func move(to newPage: Page) {
-        if let page {
-            scan.pageMoved(from: page.pose, to: newPage.pose)
-        }
-        page = newPage
+        carry(to: newPage)
         steadier = Steadier()
         nearbyProposal = nil
         farProposal = nil
         sizeProposal = nil
         foundProposal = nil
+        restlessSince = nil
+    }
+
+    /// Puts the page somewhere else, with everything that's known about it.
+    private mutating func carry(to newPage: Page) {
+        if let page {
+            scan.pageMoved(from: page.pose, to: newPage.pose)
+            if page.width == newPage.width, page.height == newPage.height {
+                marksPose = marksPose.carried(from: page.pose, to: newPage.pose)
+                marks?.paperWasMoved()
+                marksSeen = -.infinity
+            } else {
+                marks = nil
+            }
+        }
+        page = newPage
     }
 
     // MARK: - Following the page
 
+    /// Follows the marks on the paper. Returns true if they are all in place, so
+    /// the paper can't have moved.
+    private mutating func followMarks(image: GrayImage, camera: CameraView, time: Double) -> Bool {
+        guard let page, isMeasured else { return false }
+        if marks == nil {
+            marks = WallTracker(paperWidth: page.width, height: page.height)
+            marksPose = page.pose
+        }
+        let flat = PicturePose(
+            center: .zero, right: Vector(1, 0, 0), up: Vector(0, 1, 0), normal: Vector(0, 0, 1)
+        )
+        if let step = marks?.look(image: image, camera: camera.carried(from: marksPose, to: flat)) {
+            let newPose = step.applied(to: marksPose)
+            let pose = page.pose.carried(from: marksPose, to: newPose)
+            scan.pageMoved(from: page.pose, to: pose)
+            self.page?.pose = pose
+            marksPose = newPose
+        }
+        guard let marks, marks.matchCount >= Limits.marksToHold, marks.lastShift < Limits.marksInPlace
+        else { return false }
+        // Squared paper looks the same one square further on. So it takes unique
+        // marks to begin with, but not as long as nothing has moved since.
+        guard marks.uniqueMatchCount >= Limits.uniqueMarksToHold || time - marksSeen < Limits.marksPause
+        else { return false }
+        marksSeen = time
+        return true
+    }
+
     /// Compares the page with a new picture and corrects it. `time` is in seconds.
-    mutating func follow(image: GrayImage, camera: CameraView, time: Double) {
+    /// While it's touched, the edges are less reliable than the marks.
+    mutating func follow(image: GrayImage, camera: CameraView, time: Double, isTouched: Bool = false) {
+        let isHeldByMarks = followMarks(image: image, camera: camera, time: time)
         guard let page else { return }
 
         // A pushed paper goes on moving, so look where it should be by now. If it
@@ -255,6 +332,11 @@ struct PageTracker {
         let view = PageSolver.View(camera: camera, sides: sides)
 
         if !isMeasured, !hasStandardSize, correctSize(view, time: time) { return }
+
+        if isHeldByMarks, !showsPush(page, in: view) {
+            stayOnMarks(page, view, image: image, camera: camera, time: time, isTouched: isTouched)
+            return
+        }
 
         // One side alone could be the edge of a sleeve or a ruler.
         guard let (solution, usedSides) = place(start, in: view) else {
@@ -277,10 +359,13 @@ struct PageTracker {
             return
         }
 
-        // Two sides that fit can be anything. Look around whether the page is elsewhere.
-        if visiblePoints < Limits.pointsWhenGone {
-            let hasMoved = searchTable(image: image, camera: camera, time: time)
-            if hasMoved || foundProposal != nil {
+        // Two sides that fit can be anything, and so can edges that never come to
+        // rest. Look around whether the page is elsewhere.
+        restlessSince = lastShift < Limits.restlessShift ? nil : restlessSince ?? time
+        let isRestless = isMeasured && time - (restlessSince ?? time) > Limits.timeUntilRestless
+        if visiblePoints < Limits.pointsWhenGone || isRestless {
+            let hasMoved = searchTable(image: image, camera: camera, time: time, isRestless: isRestless)
+            if hasMoved || foundProposal != nil && !isRestless {
                 status = hasMoved ? .following : .holding
                 return
             }
@@ -301,6 +386,46 @@ struct PageTracker {
         } else {
             steadier = Steadier()
             consider(solution.page, as: \.nearbyProposal, time: time)
+        }
+    }
+
+    /// Whether the edges clearly say that the paper is somewhere else.
+    private func showsPush(_ page: Page, in view: PageSolver.View) -> Bool {
+        guard view.sides.filter(\.isClear).count >= 3, let (solution, usedSides) = place(page, in: view) else {
+            return false
+        }
+        return usedSides == view.sides.filter(\.isGood).count
+            && solution.page.largestCornerDistance(to: page) >= Limits.push
+    }
+
+    /// The marks say that the paper lies still. The edges only move the page
+    /// slowly against them, and hardly at all while a hand is there.
+    private mutating func stayOnMarks(
+        _ page: Page, _ view: PageSolver.View, image: GrayImage, camera: CameraView,
+        time: Double, isTouched: Bool
+    ) {
+        status = .following
+        lastSeen = time
+        nearbyProposal = nil
+        farProposal = nil
+        foundProposal = nil
+        searchesInVain = 0
+        restlessSince = nil
+        guard let (solution, _) = place(page, in: view), view.sides.filter(\.isClear).count >= 3 else {
+            scan.pause()
+            lastShift = marks?.lastShift ?? 0
+            return
+        }
+        mismatch = solution.mismatch
+        lastShift = solution.page.largestCornerDistance(to: page)
+        correct(
+            page, towards: solution.page,
+            share: isTouched ? Limits.edgesNextToHand : Limits.edgesNextToMarks
+        )
+        if lastShift < Limits.smallShift {
+            collect(image: image, camera: camera)
+        } else {
+            scan.pause()
         }
     }
 
@@ -349,9 +474,9 @@ struct PageTracker {
         sides.filter(\.isClear).count >= 3 ? Limits.mismatchOfAllSides : Limits.mismatch
     }
 
-    private mutating func correct(_ page: Page, towards new: Page) {
+    private mutating func correct(_ page: Page, towards new: Page, share: Float = 1) {
         if let step = steadier.step(towards: Shift(from: page.pose, to: new.pose)) {
-            self.page?.pose = step.applied(to: page.pose)
+            self.page?.pose = (step * share).applied(to: page.pose)
         }
     }
 
@@ -447,10 +572,7 @@ struct PageTracker {
 
         if proposal.count >= Limits.looksBeforeMoving,
            time - proposal.firstSeen >= Limits.timeBeforeMoving {
-            if let page {
-                scan.pageMoved(from: page.pose, to: newPage.pose)
-            }
-            page = newPage
+            carry(to: newPage)
             steadier = Steadier()
             // A far proposal outlives a near one: a lifted sheet also looks as
             // if it had slid a little.
@@ -473,6 +595,7 @@ struct PageTracker {
         else { return }
 
         self.page = measured
+        marks = nil // They lie on the paper as it was measured before.
         steadier = Steadier()
         isMeasured = true
     }

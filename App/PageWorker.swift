@@ -54,6 +54,8 @@ actor PageWorker {
     private var wallTracker = WallTracker()
     private var handMask = HandMask()
     private var lastSearch: TimeInterval = 0
+    /// Whether a hand was on the page in the last look.
+    private var isTouched = false
 
     /// While a page is followed, a fresh search is done this often, in seconds.
     private let searchInterval: TimeInterval = 0.5
@@ -121,6 +123,8 @@ actor PageWorker {
         output.isMeasured = tracker.isMeasured
         output.viewCount = tracker.scan.viewCount
         output.scan = tracker.scan.state
+        // The smallest hand that isn't noise, about the tip of a pen.
+        isTouched = output.handShare > 0.004
         output.milliseconds = Date().timeIntervalSince(start) * 1000
         return output
     }
@@ -136,7 +140,7 @@ actor PageWorker {
     }
 
     private func followPage(_ input: Input, _ image: GrayImage) {
-        tracker.follow(image: image, camera: input.camera, time: input.time)
+        tracker.follow(image: image, camera: input.camera, time: input.time, isTouched: isTouched)
 
         guard input.time - lastSearch >= searchInterval, let page = tracker.page else { return }
         lastSearch = input.time

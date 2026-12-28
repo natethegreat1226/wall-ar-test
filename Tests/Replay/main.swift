@@ -61,6 +61,14 @@ func millimetres(_ a: Page, _ b: Page, in view: CameraView) -> Float {
     return (distances.max() ?? .nan) / view.pixelsPerMetre(at: b.pose.center) * 1000
 }
 
+/// Whether the phone had measured the page before the clip began.
+let wasMeasured: Bool = {
+    let events = clip.report.components(separatedBy: "\n")
+    guard let start = events.lastIndex(where: { $0.hasSuffix("test clip started") }) else { return false }
+    let found = events[..<start].lastIndex { $0.contains("page found") } ?? 0
+    return events[found..<start].contains { $0.contains("page measured") }
+}()
+
 let fitter = PageFitter()
 var tracker = PageTracker()
 var log = ""
@@ -75,7 +83,9 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
         let start = bytes.baseAddress!.assumingMemoryBound(to: UInt8.self) + index * width * height
         let image = GrayImage(pixels: start, width: width, height: height, bytesPerRow: width)
 
-        if tracker.page == nil {
+        if tracker.page == nil, wasMeasured {
+            tracker = PageTracker(knownPage: recorded)
+        } else if tracker.page == nil {
             // Rough corners, as Vision finds them on the phone.
             var rough = recorded
             rough.width = trueWidth * 0.99
@@ -87,7 +97,7 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
         }
         guard tracker.page != nil else { return }
         var before = Date()
-        tracker.follow(image: image, camera: view, time: picture.time)
+        tracker.follow(image: image, camera: view, time: picture.time, isTouched: picture.handShare > 0.004)
         followTimes.append(Date().timeIntervalSince(before) * 1000)
 
         var reference = tracker.page!
