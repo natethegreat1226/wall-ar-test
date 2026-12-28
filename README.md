@@ -139,6 +139,8 @@ makes the Xcode project from it.
 | `Tests/Mac` | Page finding with Vision, drawing, video | A Mac |
 | `Tests/Screens` | Takes pictures of the screens in the iPhone simulator | A Mac |
 | `Tests/Replay` | Following the page in a test clip from the app | By hand |
+| `Tests/Simulator` | Many random drawing sessions: paper, table, light, hand, pushes | A few in `Tests/run-linux.sh`, more by hand |
+| `Tests/PublicPages` | Following real sheets in the public SmartDoc recordings | By hand |
 | `Tests/Clip`, `Tests/Mask` | Page and hand finding on other recordings | By hand |
 
 None of them can test ARKit itself. That needs a real iPhone.

@@ -7,6 +7,9 @@ swiftc -O -swift-version 5 $core Tests/Logic/main.swift -o "$folder/logic" && "$
 swiftc -O -swift-version 5 $core Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o "$folder/page" && "$folder/page" &
 swiftc -O -swift-version 5 $core Tests/MakeBelieveRoom.swift Tests/WhiteDesk/main.swift -o "$folder/white" && "$folder/white" &
 swiftc -O -swift-version 5 $core Tests/MakeBelieveRoom.swift Tests/Wall/main.swift -o "$folder/wall" && "$folder/wall" &
+# Drawing sessions that went wrong once, see Tests/Simulator.
+swiftc -O -swift-version 5 $core Tests/Simulator/{Session,Film,main}.swift -o "$folder/simulator" &&
+  printf '%s\n' 5 102 111 126 143 235 246 247 317 320 | xargs -P4 -I{} "$folder/simulator" {} 1 &
 
 # Fail if any of them failed.
 result=0

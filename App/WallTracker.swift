@@ -18,6 +18,9 @@ struct WallTracker {
     /// How many of them look like nothing else around them. The squares on
     /// squared paper all look the same, so they can't tell where the paper is.
     private(set) var uniqueMatchCount = 0
+    /// Whether the patches can tell how far the paper is turned. A drawn circle
+    /// looks the same in every direction.
+    private(set) var seesTurn = false
     /// How many patches are known to lie on the wall.
     var provenCount: Int { patches.filter(\.isProven).count }
 
@@ -36,6 +39,12 @@ struct WallTracker {
         /// Patches agree when their shifts differ less than this, in metres.
         static let agreement: Float = 0.003
         static let fewestMatches = 3
+        /// How exactly a patch shows its place, in metres, and the camera
+        /// noise in one cell, in steps of brightness.
+        static let patchError: Float = 0.0003
+        static let cellNoise: Float = 3
+        /// A turn counts if the patches show it this exactly, in radians.
+        static let turnError: Double = 0.008
         /// Something in front of the wall seems to move when the phone does. A
         /// patch that stays put from two directions this far apart is on the wall.
         static let provingAngle: Float = 8 * .pi / 180
@@ -55,12 +64,12 @@ struct WallTracker {
         /// agree. Beyond it, squared paper could look the same one square on.
         static let quickShift: Float = 0.0025
         static let matchesForQuickShift = 5
-        /// How far all patches together are looked for on paper.
         /// A pattern that fits this well in a second place is a repeating one.
         static let repeatingLikeness: Float = 0.75
         /// Room for the unique patches, which count more.
         static let mostRepeating = 14
         static let patchesToCheck = 8
+        /// How far all patches together are looked for on paper.
         static let paperSearch: Float = 0.015
         static let looksBeforeRepairOnPaper = 2
     }
@@ -112,6 +121,7 @@ struct WallTracker {
         var shift: Shift
         var count: Int
         var uniqueCount: Int
+        var seesTurn = true
     }
 
     private var patches: [Patch] = []
@@ -155,6 +165,7 @@ struct WallTracker {
 
         matchCount = wall.count
         uniqueMatchCount = wall.uniqueCount
+        seesTurn = wall.seesTurn
         lastShift = wall.shift.size
         return correction(for: wall.shift)
     }
@@ -348,6 +359,11 @@ struct WallTracker {
         }
         guard agreeing.count >= Limits.fewestMatches, agreeing.count * 2 > proven.count else { return nil }
 
+        let uniqueCount = agreeing.filter { patches[$0.patch].isUnique }.count
+        if paper != nil {
+            let (shift, seesTurn) = weighedShift(of: agreeing)
+            return Agreement(shift: shift, count: agreeing.count, uniqueCount: uniqueCount, seesTurn: seesTurn)
+        }
         let count = Float(agreeing.count)
         let shift = agreeing.map(\.shift).reduce(.zero, +) / count
         let middle = agreeing.map(\.middle).reduce(.zero, +) / count
@@ -364,8 +380,74 @@ struct WallTracker {
         // The board turns around its own middle, not around the patches'.
         return Agreement(
             shift: Shift(right: shift.x + turn * middle.y, up: shift.y - turn * middle.x, turn: turn),
-            count: agreeing.count, uniqueCount: agreeing.filter { patches[$0.patch].isUnique }.count
+            count: agreeing.count, uniqueCount: uniqueCount
         )
+    }
+
+    /// The slide and turn that fit the patches best. A patch with a line knows
+    /// its place across the line much better than along it, so it only counts
+    /// there. Otherwise a drawn circle would hide every turn.
+    private func weighedShift(of matches: [Match]) -> (Shift, seesTurn: Bool) {
+        // How certain every patch is in both directions.
+        let certainties = matches.map { match -> [SIMD2<Float>] in
+            let patch = patches[match.patch]
+            let error = Limits.cellNoise * Limits.cellNoise + patch.strength * patch.strength / 4
+            let floor = Limits.patchError * Limits.patchError
+            let (a, b, c) = (patch.solver.a * error + floor, patch.solver.b * error, patch.solver.c * error + floor)
+            let determinant = a * c - b * b
+            return [SIMD2(c, -b) / determinant, SIMD2(-b, a) / determinant]
+        }
+        var trust = [Float](repeating: 1, count: matches.count)
+        var best = Shift()
+        var seesTurn = false
+
+        // Patches that don't fit in with the others count less every time.
+        for _ in 0..<4 {
+            // Sums of the equations for right, up and turn.
+            var matrix = [[Double]](repeating: [0, 0, 0], count: 3)
+            var result = [Double](repeating: 0, count: 3)
+            for (index, match) in matches.enumerated() {
+                // A slide counts everywhere, a turn more the further out.
+                let rows = [SIMD3(1, 0, -match.middle.y), SIMD3(0, 1, match.middle.x)]
+                for i in 0..<2 {
+                    for j in 0..<2 {
+                        let weight = certainties[index][i][j] * trust[index]
+                        for row in 0..<3 {
+                            for column in 0..<3 {
+                                matrix[row][column] += Double(rows[i][row] * weight * rows[j][column])
+                            }
+                            result[row] += Double(rows[i][row] * weight * match.shift[j])
+                        }
+                    }
+                }
+            }
+            guard let all = PageSolver.solveEquations(matrix, result),
+                  let turnDoubt = PageSolver.solveEquations(matrix, [0, 0, 1])?[2]
+            else { return (best, false) }
+
+            best = Shift(right: Float(all[0]), up: Float(all[1]), turn: Float(all[2]))
+            var scatter: Float = 0
+            for (index, match) in matches.enumerated() {
+                let expected = SIMD2(
+                    best.right - best.turn * match.middle.y, best.up + best.turn * match.middle.x
+                )
+                let rest = match.shift - expected
+                let certainty = certainties[index]
+                let distance = rest.x * (certainty[0] * rest).sum() + rest.y * (certainty[1] * rest).sum()
+                scatter += trust[index] * distance
+                trust[index] = 1 / (1 + distance / 4)
+            }
+            // The patches may scatter more than they should. Then the turn is
+            // less certain, too.
+            let excess = Double(max(1, scatter / Float(max(1, 2 * matches.count - 3))))
+            seesTurn = turnDoubt * excess < Limits.turnError * Limits.turnError
+            if !seesTurn, let slide = PageSolver.solveEquations(
+                matrix.prefix(2).map { Array($0.prefix(2)) }, Array(result.prefix(2))
+            ) {
+                best = Shift(right: Float(slide[0]), up: Float(slide[1]))
+            }
+        }
+        return (best, seesTurn)
     }
 
     // MARK: - Learning the wall

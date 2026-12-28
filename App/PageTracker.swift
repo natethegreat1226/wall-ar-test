@@ -113,6 +113,12 @@ struct PageTracker {
         static let pointsToSpare = 20
         /// With fewer than this, the page may not be where it was.
         static let pointsWhenGone = 80
+        /// With fewer than this, a hand is there or the page is, partly by
+        /// chance, on other lines. So the table is searched now and then.
+        static let pointsWhenDoubtful = 130
+        static let doubtfulSearchInterval = 0.5
+        /// A place with this many points is believable, however many the old one has.
+        static let nearlyAllPoints = 152
         /// Seconds that a place must be seen if it doesn't touch the old one.
         /// It could be another sheet, while an arm covers this one.
         static let timeBeforeJumping = 0.8
@@ -196,8 +202,8 @@ struct PageTracker {
         // A new place has to show more than the old one. That's not needed
         // where the paper was expected to go.
         func isBelievable(_ sighting: PageFitter.Sighting, pointsMore: Int = 30) -> Bool {
-            sighting.points >= max(Limits.pointsToBelieve, visiblePoints + pointsMore)
-                && sighting.clearSides >= 3
+            sighting.points >= max(Limits.pointsToBelieve, min(Limits.nearlyAllPoints, visiblePoints + pointsMore))
+                && sighting.sides.filter(\.isClearInView).count >= 3
                 && sighting.mismatch < Limits.mismatchOfAllSides
                 && sighting.page.largestCornerDistance(to: page) > PageFitter.search / 2
         }
@@ -321,13 +327,17 @@ struct PageTracker {
         let isHeldByMarks = followMarks(image: image, camera: camera, time: time)
         guard let page else { return }
 
-        // A pushed paper goes on moving, so look where it should be by now. If it
-        // isn't there, it has stopped.
+        // A pushed paper goes on moving, or it has stopped. Lines on the table can
+        // look like edges in one of the two places, so the clearer one counts.
         var start = page
-        for guess in time < movingUntil ? [expected(page, at: time), page] : [page] {
-            start = guess
-            sides = finder.findSides(of: guess, in: image, camera: camera, searchDistance: PageFitter.search)
-            if sides.filter(\.isClear).count >= 3 { break }
+        sides = finder.findSides(of: page, in: image, camera: camera, searchDistance: PageFitter.search)
+        if time < movingUntil {
+            let guess = expected(page, at: time)
+            let ahead = finder.findSides(of: guess, in: image, camera: camera, searchDistance: PageFitter.search)
+            if ahead.map(\.points.count).reduce(0, +) >= visiblePoints {
+                start = guess
+                sides = ahead
+            }
         }
         let view = PageSolver.View(camera: camera, sides: sides)
 
@@ -363,13 +373,17 @@ struct PageTracker {
         // rest. Look around whether the page is elsewhere.
         restlessSince = lastShift < Limits.restlessShift ? nil : restlessSince ?? time
         let isRestless = isMeasured && time - (restlessSince ?? time) > Limits.timeUntilRestless
-        if visiblePoints < Limits.pointsWhenGone || isRestless {
+        let isGone = visiblePoints < Limits.pointsWhenGone
+        let isDoubtful = isMeasured
+            && (visiblePoints < Limits.pointsWhenDoubtful || !sides.allSatisfy(\.isClear))
+            && time - lastSearch > Limits.doubtfulSearchInterval
+        if isGone || isRestless || isDoubtful {
             let hasMoved = searchTable(image: image, camera: camera, time: time, isRestless: isRestless)
-            if hasMoved || foundProposal != nil && !isRestless {
+            if hasMoved || foundProposal != nil && isGone {
                 status = hasMoved ? .following : .holding
                 return
             }
-        } else {
+        } else if visiblePoints >= Limits.pointsWhenDoubtful, sides.allSatisfy(\.isClear) {
             foundProposal = nil
             searchesInVain = 0
         }
@@ -380,7 +394,8 @@ struct PageTracker {
         }
         lastSeen = time
         if lastShift < Limits.smallShift {
-            nearbyProposal = nil
+            // Close to the limit, looks can fall on both sides of it.
+            if lastShift < Limits.smallShift * 0.75 { nearbyProposal = nil }
             correct(page, towards: solution.page)
             collect(image: image, camera: camera)
         } else {
@@ -420,7 +435,9 @@ struct PageTracker {
         lastShift = solution.page.largestCornerDistance(to: page)
         correct(
             page, towards: solution.page,
-            share: isTouched ? Limits.edgesNextToHand : Limits.edgesNextToMarks
+            share: isTouched ? Limits.edgesNextToHand : Limits.edgesNextToMarks,
+            // What the marks can't see, only the edges know.
+            shareOfTurn: marks?.seesTurn == true ? nil : 1
         )
         if lastShift < Limits.smallShift {
             collect(image: image, camera: camera)
@@ -474,9 +491,13 @@ struct PageTracker {
         sides.filter(\.isClear).count >= 3 ? Limits.mismatchOfAllSides : Limits.mismatch
     }
 
-    private mutating func correct(_ page: Page, towards new: Page, share: Float = 1) {
+    private mutating func correct(
+        _ page: Page, towards new: Page, share: Float = 1, shareOfTurn: Float? = nil
+    ) {
         if let step = steadier.step(towards: Shift(from: page.pose, to: new.pose)) {
-            self.page?.pose = (step * share).applied(to: page.pose)
+            var part = step * share
+            part.turn = step.turn * (shareOfTurn ?? share)
+            self.page?.pose = part.applied(to: page.pose)
         }
     }
 
@@ -598,5 +619,13 @@ struct PageTracker {
         marks = nil // They lie on the paper as it was measured before.
         steadier = Steadier()
         isMeasured = true
+    }
+}
+
+extension PageTracker {
+    /// For the tests: how many marks are in place, how many of them are unique,
+    /// and how many are known.
+    var marksInfo: String {
+        "\(marks?.matchCount ?? 0)/\(marks?.uniqueMatchCount ?? 0) of \(marks?.provenCount ?? 0)"
     }
 }

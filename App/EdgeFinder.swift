@@ -22,10 +22,14 @@ struct EdgeFinder {
         var isGood: Bool { points.count >= 12 }
         /// Almost all of it can be seen.
         var isClear: Bool { points.count >= 26 }
+        /// The same for a side that is partly outside the picture.
+        var isClearInView: Bool { isGood && points.count * 3 >= isVisible.compactMap { $0 }.count * 2 }
     }
 
     /// The smallest brightness step that counts as an edge, from 0 to 255.
     private let smallestStep: Float = 6
+    /// How far behind a step to look for paper again, in pixels.
+    private static let farBehind = 9
     /// How far a point may be from the line, in pixels.
     private let lineTolerance: Float = 1.8
 
@@ -129,12 +133,15 @@ struct EdgeFinder {
         reach: Float,
         image: GrayImage
     ) -> [(offset: Float, weight: Float, lasts: Bool)]? {
-        let count = Int(reach) * 2 + 1
+        // The strip is a bit longer than the search, to see what comes behind a
+        // step at its end.
+        let margin = Self.farBehind
+        let count = (Int(reach) + margin) * 2 + 1
         var brightness: [Float] = []
         brightness.reserveCapacity(count)
 
         for step in 0..<count {
-            let across = position + outward * (Float(step) - Float(Int(reach)))
+            let across = position + outward * Float(step - Int(reach) - margin)
             // Average a few pixels along the edge, which removes camera noise.
             var sum: Float = 0
             for shift in -2...2 {
@@ -155,7 +162,7 @@ struct EdgeFinder {
         }
 
         var steps: [(offset: Float, weight: Float, lasts: Bool)] = []
-        for i in 3..<(count - 3) {
+        for i in (margin + 3)..<(count - margin - 3) {
             let isPeak = drops[i] >= drops[i - 1] && drops[i] > drops[i + 1]
             guard isPeak, drops[i] >= smallestStep else { continue }
 
@@ -165,7 +172,7 @@ struct EdgeFinder {
             let curve = drops[i - 1] - 2 * drops[i] + drops[i + 1]
             let shift = curve < -0.001 ? (drops[i - 1] - drops[i + 1]) / (2 * curve) : 0
             steps.append((
-                offset: Float(i - Int(reach)) + min(0.5, max(-0.5, shift)),
+                offset: Float(i - Int(reach) - margin) + min(0.5, max(-0.5, shift)),
                 weight: (1 + min(1, drops[i] / 40)) * (lasts ? 1 : thinLineWeight),
                 lasts: lasts
             ))
@@ -177,10 +184,7 @@ struct EdgeFinder {
     /// printed or drawn line comes paper again, so that's probably no edge.
     private func staysDark(_ brightness: [Float], after step: Int, drop: Float) -> Bool {
         let near = 5
-        let far = 9
-        // Too close to the end of the strip to tell.
-        guard step - far >= 0, step + far < brightness.count else { return true }
-
+        let far = Self.farBehind
         let inside = brightness[(step - far)...(step - near)].reduce(0, +)
         let outside = brightness[(step + near)...(step + far)].reduce(0, +)
         let lastingDrop = (inside - outside) / Float(far - near + 1)

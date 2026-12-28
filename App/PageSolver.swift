@@ -99,7 +99,7 @@ struct PageSolver {
                 }
             }
 
-            guard let step = solveEquations(matrix, vector) else { return nil }
+            guard let step = Self.solveEquations(matrix, vector) else { return nil }
             for i in 0..<size {
                 change[i] += step[i]
             }
@@ -169,7 +169,7 @@ struct PageSolver {
     }
 
     /// Solves a small set of linear equations by elimination.
-    private func solveEquations(_ matrix: [[Double]], _ vector: [Double]) -> [Double]? {
+    static func solveEquations(_ matrix: [[Double]], _ vector: [Double]) -> [Double]? {
         var rows = zip(matrix, vector).map { $0 + [$1] }
         let size = rows.count
 
