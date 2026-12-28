@@ -23,11 +23,17 @@ struct EdgeFinder {
         /// Almost all of it can be seen.
         var isClear: Bool { points.count >= 26 }
         /// The same for a side that is partly outside the picture.
-        var isClearInView: Bool { isGood && points.count * 3 >= isVisible.compactMap { $0 }.count * 2 }
+        var isClearInView: Bool { isGood && points.count * 3 >= placesInView * 2 }
+        var placesInView: Int { isVisible.lazy.filter { $0 != nil }.count }
     }
 
+    /// Also sees the faint edges of white paper on a pale table, and a table
+    /// that's brighter than the paper. It's a little less steady that way, so
+    /// it's only for pages that need it.
+    var isSensitive = false
+
     /// The smallest brightness step that counts as an edge, from 0 to 255.
-    private let smallestStep: Float = 6
+    private var smallestStep: Float { isSensitive ? 3 : 6 }
     /// How far behind a step to look for paper again, in pixels.
     private static let farBehind = 9
     /// How far a point may be from the line, in pixels.
@@ -163,17 +169,21 @@ struct EdgeFinder {
 
         var steps: [(offset: Float, weight: Float, lasts: Bool)] = []
         for i in (margin + 3)..<(count - margin - 3) {
-            let isPeak = drops[i] >= drops[i - 1] && drops[i] > drops[i + 1]
-            guard isPeak, drops[i] >= smallestStep else { continue }
+            let isDrop = drops[i] >= smallestStep && drops[i] >= drops[i - 1] && drops[i] > drops[i + 1]
+            let isRise = isSensitive && drops[i] <= -smallestStep
+                && drops[i] <= drops[i - 1] && drops[i] < drops[i + 1]
+                && isBrighterDesk(brightness, after: i)
+            guard isDrop || isRise else { continue }
 
-            let lasts = staysDark(brightness, after: i, drop: drops[i])
+            let lasts = isRise || staysDark(brightness, after: i, drop: drops[i])
+            let weight = isRise ? 1 : 1 + min(1, drops[i] / 40)
 
             // Fit a small curve through the peak to get between whole pixels.
             let curve = drops[i - 1] - 2 * drops[i] + drops[i + 1]
-            let shift = curve < -0.001 ? (drops[i - 1] - drops[i + 1]) / (2 * curve) : 0
+            let shift = abs(curve) > 0.001 ? (drops[i - 1] - drops[i + 1]) / (2 * curve) : 0
             steps.append((
                 offset: Float(i - Int(reach) - margin) + min(0.5, max(-0.5, shift)),
-                weight: (1 + min(1, drops[i] / 40)) * (lasts ? 1 : thinLineWeight),
+                weight: weight * (lasts ? 1 : thinLineWeight),
                 lasts: lasts
             ))
         }
@@ -188,7 +198,24 @@ struct EdgeFinder {
         let inside = brightness[(step - far)...(step - near)].reduce(0, +)
         let outside = brightness[(step + near)...(step + far)].reduce(0, +)
         let lastingDrop = (inside - outside) / Float(far - near + 1)
-        return lastingDrop > max(2.5, 0.2 * drop)
+        guard lastingDrop > max(2.5, 0.2 * drop) else { return false }
+        guard isSensitive else { return true }
+
+        // Print can be wider than that. Then the paper's margin comes after it.
+        let paper = inside / Float(far - near + 1)
+        let asBright = brightness[(step + 3)...].filter { $0 > paper - 0.3 * drop }
+        return asBright.count < 4
+    }
+
+    /// The desk can be brighter than paper in the shade. Both sides of the step
+    /// have to be plain, because print and the margin behind it look similar.
+    private func isBrighterDesk(_ brightness: [Float], after step: Int) -> Bool {
+        let inside = brightness[(step - Self.farBehind)...(step - 3)]
+        let outside = brightness[(step + 3)...(step + Self.farBehind)]
+        guard let darkest = inside.min(), let brightest = inside.max(),
+              let darkestOutside = outside.min(), let brightestOutside = outside.max()
+        else { return false }
+        return brightest - darkest < 7 && brightestOutside - darkestOutside < 12 && darkestOutside > brightest
     }
 
     /// A straight line through some of the steps.

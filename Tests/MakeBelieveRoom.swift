@@ -61,6 +61,9 @@ enum Desk {
     /// As bright as the paper. Only shadows show where the paper ends: a soft
     /// one at the left and below, and a faint thin line at the other sides.
     case white
+    /// Light from the left: the desk is a bit brighter than the paper there,
+    /// and only a little darker on the other side.
+    case bright
 }
 
 extension Desk {
@@ -69,6 +72,8 @@ extension Desk {
         switch self {
         case .wood:
             return 85 + 12 * Float(sin(Double(spot.right * 160 + spot.up * 15)))
+        case .bright:
+            return spot.right < 0 ? 215 : 199
         case .white:
             let marble = 200 + 3 * Float(sin(Double(spot.right * 90 + spot.up * 40)))
             let left = -page.width / 2 - spot.right

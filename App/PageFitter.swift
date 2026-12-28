@@ -24,7 +24,7 @@ struct PageFitter {
     /// How far off the first guess of a size can be, as a share.
     private let firstSizeError: Float = 0.1
 
-    private let finder = EdgeFinder()
+    var finder = EdgeFinder()
     private let solver = PageSolver()
 
     /// Fits a page to the edges. At least three sides must show.

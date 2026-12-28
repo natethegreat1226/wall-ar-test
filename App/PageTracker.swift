@@ -30,9 +30,9 @@ struct PageTracker {
     /// The views from different directions, which measure the paper.
     private(set) var scan = PageScan()
 
-    private let finder = EdgeFinder()
+    private var finder: EdgeFinder { fitter.finder }
     private let solver = PageSolver()
-    private let fitter = PageFitter()
+    private var fitter = PageFitter()
     /// The size is a standard one that fits what was seen first.
     private var hasStandardSize = false
 
@@ -91,6 +91,8 @@ struct PageTracker {
         /// How much of a correction the edges may make then, in one look.
         static let edgesNextToMarks: Float = 0.2
         static let edgesNextToHand: Float = 0.004
+        /// Clear and faint edges are the same ones if they're this close.
+        static let sameEdges: Float = 0.003
         /// A size that is off by more than this was a wrong first fit.
         static let wrongSize: Float = 0.003
         static let mismatch: Float = 2.0
@@ -117,6 +119,8 @@ struct PageTracker {
         /// chance, on other lines. So the table is searched now and then.
         static let pointsWhenDoubtful = 130
         static let doubtfulSearchInterval = 0.5
+        /// At least this much of the paper's edge must be in the picture, of 160.
+        static let fewestPlacesInView = 70
         /// A place with this many points is believable, however many the old one has.
         static let nearlyAllPoints = 152
         /// Seconds that a place must be seen if it doesn't touch the old one.
@@ -135,6 +139,31 @@ struct PageTracker {
 
     /// Starts from a rough page. Returns false if its edges aren't really there.
     mutating func start(with rough: Page, image: GrayImage, camera: CameraView) -> Bool {
+        let clear = PageFitter()
+        var sensitive = clear
+        sensitive.finder.isSensitive = true
+        let byClearEdges = firstFit(to: rough, by: clear, image: image, camera: camera)
+        let byFaintEdges = firstFit(to: rough, by: sensitive, image: image, camera: camera)
+
+        // On a pale table, print can be clearer than the paper's edge. The clear
+        // edges only count if the faint ones don't say anything else.
+        var usesClearEdges = byFaintEdges == nil
+        if let one = byClearEdges, let other = byFaintEdges {
+            usesClearEdges = one.page.largestCornerDistance(to: other.page) < Limits.sameEdges
+        }
+        guard let found = usesClearEdges ? byClearEdges : byFaintEdges else { return false }
+
+        self = PageTracker()
+        fitter = usesClearEdges ? clear : sensitive
+        page = found.page
+        hasStandardSize = found.isStandard
+        status = .following
+        return true
+    }
+
+    private func firstFit(
+        to rough: Page, by fitter: PageFitter, image: GrayImage, camera: CameraView
+    ) -> (page: Page, isStandard: Bool)? {
         // Most sheets have a standard size. One that fits is a better guess than
         // a free size, which can stop at a line printed near the paper's edge.
         let standard = fitter.standardSheets(near: rough, image: image, camera: camera)
@@ -144,13 +173,8 @@ struct PageTracker {
             of: rough, image: image, camera: camera, freedom: .placeAndSize
         ), abs(fitted.page.width / rough.width - 1) < Limits.startSizeError,
               abs(fitted.page.height / rough.height - 1) < Limits.startSizeError
-        else { return false }
-
-        self = PageTracker()
-        page = fitted.page
-        hasStandardSize = standard != nil
-        status = .following
-        return true
+        else { return nil }
+        return (fitted.page, standard != nil)
     }
 
     init() {}
@@ -202,7 +226,15 @@ struct PageTracker {
         // A new place has to show more than the old one. That's not needed
         // where the paper was expected to go.
         func isBelievable(_ sighting: PageFitter.Sighting, pointsMore: Int = 30) -> Bool {
-            sighting.points >= max(Limits.pointsToBelieve, min(Limits.nearlyAllPoints, visiblePoints + pointsMore))
+            // Only the places inside the picture count, because the paper may have
+            // been pushed partly out of it.
+            let all = Float(EdgeFinder.placesPerSide * 4)
+            let shareNow = Float(visiblePoints) / Float(max(1, sides.map(\.placesInView).reduce(0, +)))
+            let placesInView = sighting.sides.map(\.placesInView).reduce(0, +)
+            let share = Float(sighting.points) / Float(max(1, placesInView))
+            return placesInView >= Limits.fewestPlacesInView
+                && share >= Float(Limits.pointsToBelieve) / all
+                && share >= min(Float(Limits.nearlyAllPoints) / all, shareNow + Float(pointsMore) / all)
                 && sighting.sides.filter(\.isClearInView).count >= 3
                 && sighting.mismatch < Limits.mismatchOfAllSides
                 && sighting.page.largestCornerDistance(to: page) > PageFitter.search / 2

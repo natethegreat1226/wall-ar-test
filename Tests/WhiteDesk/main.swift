@@ -1,4 +1,4 @@
-// White paper on a white table, filmed from 80 cm like a phone in a hand. The
+// White paper on a white table and on a brighter one, filmed from 80 cm like a phone in a hand. The
 // page must stay calm, and get the right size.
 // Run from the repository folder with Tests/run-linux.sh.
 
@@ -33,7 +33,7 @@ func seenDistance(_ page: Page, _ truth: Page, from camera: CameraView) -> Float
     }.max() ?? .infinity
 }
 
-for desk in [Desk.white, .wood] {
+for desk in [Desk.white, .wood, .bright] {
     var truth = pageOnDesk(turn: 8)
     (truth.width, truth.height) = (0.2159, 0.2794) // Letter
     var tracker = PageTracker()
