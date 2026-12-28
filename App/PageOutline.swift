@@ -14,7 +14,9 @@ final class PageOutline {
         let mesh = MeshResource.generateBox(size: 1)
         let yellow = UnlitMaterial(color: .systemYellow)
         bars = (0..<4).map { _ in ModelEntity(mesh: mesh, materials: [yellow]) }
-        bars.forEach(entity.addChild)
+        for bar in bars {
+            entity.addChild(bar)
+        }
         entity.isEnabled = false
     }
 
