@@ -93,6 +93,8 @@ struct PageTracker {
         static let edgesNextToHand: Float = 0.004
         /// Clear and faint edges are the same ones if they're this close.
         static let sameEdges: Float = 0.003
+        /// Clear edges win if they're this much closer to the rough page than faint ones.
+        static let closerToRough: Float = 0.6
         /// A size that is off by more than this was a wrong first fit.
         static let wrongSize: Float = 0.003
         static let mismatch: Float = 2.0
@@ -149,7 +151,10 @@ struct PageTracker {
         // edges only count if the faint ones don't say anything else.
         var usesClearEdges = byFaintEdges == nil
         if let one = byClearEdges, let other = byFaintEdges {
+            // Where they differ, the faint ones can also be the joints of light
+            // tiles. Then the clear ones are much closer to the rough page.
             usesClearEdges = one.page.largestCornerDistance(to: other.page) < Limits.sameEdges
+                || one.page.largestCornerDistance(to: rough) < Limits.closerToRough * other.page.largestCornerDistance(to: rough)
         }
         guard let found = usesClearEdges ? byClearEdges : byFaintEdges else { return false }
 
