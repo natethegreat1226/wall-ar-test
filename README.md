@@ -141,6 +141,7 @@ makes the Xcode project from it.
 | `Tests/Replay` | Following the page in a test clip from the app | By hand |
 | `Tests/Simulator` | Many random drawing sessions: paper, table, light, hand, pushes | A few in `Tests/run-linux.sh`, more by hand |
 | `Tests/PublicPages` | Following real sheets in the public SmartDoc recordings | By hand |
+| `Tests/ClipLabels` | Neural networks label a test clip and measure how far the app was off, see its README | By hand, on Windows too |
 | `Tests/Clip`, `Tests/Mask` | Page and hand finding on other recordings | By hand |
 
 None of them can test ARKit itself. That needs a real iPhone.
