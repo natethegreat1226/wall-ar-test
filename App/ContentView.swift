@@ -113,6 +113,9 @@ struct ContentView: View {
         if session.isOpeningWall {
             return "Looking for your saved wall. Stand where you stood before and move the phone slowly."
         }
+        if session.cannotFindRoom {
+            return "Can't find the wall again. Aim at it from where you stood, or tap Start over under Adjust."
+        }
         if session.trackingStatus == "Too few details" {
             return "The wall is too plain. Put up a few strips of tape or make some pencil marks."
         }

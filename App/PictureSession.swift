@@ -39,6 +39,8 @@ final class PictureSession: ObservableObject {
     @Published private(set) var isSpotMarked = false
     @Published private(set) var lastDrift: Float?
     @Published private(set) var cameraIsBlocked = false
+    /// ARKit doesn't recognize the room, and the picture on the wall needs it.
+    @Published private(set) var cannotFindRoom = false
     @Published private(set) var picture = TestPicture.grid
     @Published private(set) var isPreparingPicture = false
     @Published private(set) var details = DeveloperDetails()
@@ -122,6 +124,7 @@ final class PictureSession: ObservableObject {
     private var lastFollowed: TimeInterval = 0
     /// Goes up when the scene is cleared, so that late answers are ignored.
     private var sceneNumber = 0
+    private var lostRoom = LostRoom()
 
     private let preparer = PicturePreparer()
     private var preparedImage = TestPicture.grid.image
@@ -192,6 +195,33 @@ final class PictureSession: ObservableObject {
         clearScene()
         runCamera()
         log("changed to \(mode.rawValue.lowercased()) mode")
+    }
+
+    /// Begins a new map of the room if ARKit doesn't recognize the old one.
+    /// A page is simply looked for again, with the picture as it was on it.
+    private func recoverRoom() {
+        guard let frame = arView.session.currentFrame else { return }
+        var isLost = false
+        if case .limited(.relocalizing) = frame.camera.trackingState, !isOpeningWall {
+            isLost = true
+        }
+        let work: LostRoom.Work = !isPlaced ? .nothing : mode == .paper ? .page : .wall
+        let advice = lostRoom.update(isLost: isLost, work: work, time: frame.timestamp)
+        if cannotFindRoom != (advice == .ask) {
+            cannotFindRoom = advice == .ask
+        }
+        guard advice == .startFresh else { return }
+
+        lostRoom = LostRoom()
+        let looksForPage = isFindingPage || work == .page
+        let oldLayout = layout
+        clearScene()
+        runCamera(options: [.resetTracking, .removeExistingAnchors])
+        log("room not recognized, new map started")
+        if looksForPage {
+            findPage()
+            layout = oldLayout
+        }
     }
 
     private func runCamera(options: ARSession.RunOptions = []) {
@@ -983,6 +1013,7 @@ final class PictureSession: ObservableObject {
             log("tracking: \(newStatus)")
         }
 
+        recoverRoom()
         updateTip()
 
         let newTarget = findSurface()?.quality ?? .nothing

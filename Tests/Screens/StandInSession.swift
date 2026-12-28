@@ -40,6 +40,7 @@ final class PictureSession: ObservableObject {
     @Published var isSpotMarked = false
     @Published var lastDrift: Float?
     @Published var cameraIsBlocked = false
+    @Published var cannotFindRoom = false
     @Published var isPreparingPicture = false
     @Published var details = DeveloperDetails()
     @Published var wallSavedAt: Date? = Date(timeIntervalSince1970: 1_798_400_000)

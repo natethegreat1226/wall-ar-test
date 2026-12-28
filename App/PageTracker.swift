@@ -187,6 +187,7 @@ struct PageTracker {
     /// Continues with a page that is known already, in a replay.
     init(knownPage: Page) {
         page = knownPage
+        page?.pose = knownPage.pose.straightened
         status = .following
         isMeasured = true
         scan = PageScan(viewsOfSize: 6)

@@ -145,9 +145,9 @@ struct Session {
                 max(abs($0.width - room.page.height), abs($0.height - room.page.width))) * 1000
         } ?? .infinity
 
-        // Then somebody draws for eight seconds.
+        // Then somebody draws, normally for eight seconds.
         let begin = time
-        for look in 0..<80 {
+        for look in 0..<(secondsOfDrawing * 10) {
             let now = Float(look) * 0.1
             time = begin + now
             let page = pagePlace(at: now)

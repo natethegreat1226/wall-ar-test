@@ -34,9 +34,11 @@ struct CameraView {
     func carried(from old: PicturePose, to new: PicturePose) -> CameraView {
         var result = self
         result.position = new.center + new.direction(position - old.center, from: old)
-        result.right = new.direction(right, from: old)
-        result.down = new.direction(down, from: old)
-        result.forward = new.direction(forward, from: old)
+        // A view is moved along many times, so small errors may not add up.
+        result.forward = normalized(new.direction(forward, from: old))
+        let down = new.direction(down, from: old)
+        result.down = normalized(down - result.forward * dot(down, result.forward))
+        result.right = cross(result.down, result.forward)
         return result
     }
 

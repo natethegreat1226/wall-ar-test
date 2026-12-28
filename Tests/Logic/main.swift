@@ -109,6 +109,42 @@ check(Coach.tip(for: .init(isOnPaper: true, light: 900, angle: 35, distance: 0.4
 check(Coach.tip(for: .init(isOnPaper: true, light: nil, angle: 75, distance: 0.4)) != nil, "coach: sees a flat view")
 check(Coach.tip(for: .init(isOnPaper: false, light: 900, angle: 20, distance: 3)) == nil, "coach: a far wall is fine")
 
+// A room that ARKit doesn't recognize again.
+var lostRoom = LostRoom()
+check(lostRoom.update(isLost: true, work: .nothing, time: 1) == .startFresh, "lost room: nothing to lose, so it starts fresh")
+lostRoom = LostRoom()
+check(lostRoom.update(isLost: true, work: .page, time: 1) == .wait, "lost room: a page gets a few seconds")
+check(lostRoom.update(isLost: true, work: .page, time: 4) == .wait, "lost room: still waiting")
+check(lostRoom.update(isLost: true, work: .page, time: 7) == .startFresh, "lost room: then the page is looked for again")
+check(lostRoom.update(isLost: false, work: .wall, time: 8) == .wait, "lost room: found again")
+check(lostRoom.update(isLost: true, work: .wall, time: 9) == .wait, "lost room: the time starts again")
+check(lostRoom.update(isLost: true, work: .wall, time: 20) == .ask, "lost room: a picture on a wall isn't given up")
+
+// Moving a page many times must not stretch it. It once did, on a real phone.
+var movedPose = wall
+var mark = wall
+var movedCamera = CameraView(
+    position: Vector(0, 0, 1), right: Vector(1, 0, 0), down: Vector(0, -1, 0), forward: Vector(0, 0, -1),
+    focalLength: Pixel(1000, 1000), opticalCenter: Pixel(960, 720)
+)
+for i in 0..<3000 {
+    let step = Shift(right: 0.003 * Float(sin(Double(i))), up: 0.002, turn: 0.01 * Float(cos(Double(i) * 1.7)))
+    let moved = step.applied(to: movedPose)
+    mark = mark.carried(from: movedPose, to: moved)
+    movedCamera = movedCamera.carried(from: movedPose, to: moved)
+    movedPose = moved
+    // The marks move it as well, the other way round.
+    let markMoved = step.applied(to: mark)
+    movedPose = movedPose.carried(from: mark, to: markMoved)
+    mark = markMoved
+}
+let lengths = [
+    movedPose.right, movedPose.up, movedPose.normal, mark.right, mark.normal,
+    movedCamera.right, movedCamera.down, movedCamera.forward,
+].map { abs(length($0) - 1) }
+check(lengths.allSatisfy { $0 < 0.00001 }, "moving: after 6000 moves nothing is stretched")
+check(abs(dot(movedPose.right, movedPose.up)) < 0.00001, "moving: the corners are still square")
+
 // The data next to a test clip.
 let clip = TestClip(device: "d", picture: "p", startInReport: 3, pictures: [
     .init(time: 0, tracking: "Good", camera: [1], lens: [1, 1, 0, 0], handShare: 0, pictureState: "shows"),
