@@ -72,10 +72,11 @@ struct MaskPicture: Equatable {
 
         let cosine = Float(cos(Double(layout.rotation)))
         let sine = Float(sin(Double(layout.rotation)))
-        // Slightly too large, so that no line of the picture is left on the pen.
-        let margin: Float = 0.0005
+        // The picture fades in from just inside the pen's edge, so the mask has
+        // soft edges and hides hardly more than the pen.
+        let margin: Float = -0.0005
         // At least two pixels, or the edge has stairs on a large picture.
-        let edge = max(0.001, 2 * pictureSize.width / 256)
+        let edge = max(0.0025, 2 * pictureSize.width / 256)
 
         // Only the part around the pen has to be drawn.
         let ends = [pen.tip, pen.end].map { place -> SIMD2<Float> in

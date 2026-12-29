@@ -14,6 +14,11 @@ struct PenBar: Equatable {
     var length: Float { distance(tip, end) }
     var direction: SIMD2<Float> { (end - tip) / max(0.001, length) }
 
+    /// How far its ends or sides are from another one's.
+    func movement(from other: PenBar) -> Float {
+        max(distance(tip, other.tip), distance(end, other.end), abs(halfWidth - other.halfWidth))
+    }
+
     /// How far a place is from the pen's edge. Negative on the pen.
     func distance(to place: SIMD2<Float>) -> Float {
         let along = min(length, max(0, ((place - tip) * direction).sum()))
@@ -44,6 +49,9 @@ struct PenFinder {
     private(set) var correctedHand: [Bool]?
     /// Squares that could belong to a pen, for the developer view and tests.
     private(set) var isCandidate = [Bool](repeating: false, count: count)
+    /// How clearly each of them is a pen, from 0 to 1. Apple's detection often
+    /// takes a part of the pen for the hand, so squares in the hand count too.
+    private(set) var clearness = [Float](repeating: 0, count: count)
 
     /// How each square looks without anything on it. Nil if it was never seen bare.
     private var known = [HandMask.Tone?](repeating: nil, count: count)
@@ -79,6 +87,12 @@ struct PenFinder {
         static let darkestUnderHand: Float = 0.2
         /// Skin is redder than the page, also in its own shadow.
         static let redOfSkin: Float = 0.05
+        /// In the hand, a pen must differ this much from the skin.
+        static let colorInHand: Float = 0.15
+        /// Darker squares in the hand are gaps between the fingers.
+        static let darkestInHand: Float = 0.2
+        /// With this much colour, it's surely a pen.
+        static let clearColor: Float = 0.3
         /// Seconds until something new that lies still belongs to the page. A
         /// resting pen should stay longer than that.
         static let stillTime = 6.0
@@ -94,7 +108,7 @@ struct PenFinder {
         static let longestPen: Float = 0.16
         /// The part of it that must be seen.
         static let shortestPen: Float = 0.016
-        static let penWidths: ClosedRange<Float> = 0.005...0.018
+        static let penWidths: ClosedRange<Float> = 0.005...0.020
         /// How far apart two parts of the same pen can be. Fingers lie between.
         static let longestHidden: Float = 0.045
     }
@@ -104,6 +118,7 @@ struct PenFinder {
         let tones = HandMask.readSquares(page: page, image: image, camera: camera)
         let handSize = people.lazy.filter { $0 }.count
         isCandidate = [Bool](repeating: false, count: Self.count)
+        clearness = [Float](repeating: 0, count: Self.count)
         if time - lastPen > Limits.longestGap { pen = nil }
 
         guard Double(handSize) > Limits.smallestHand * Double(Self.count) else {
@@ -149,9 +164,21 @@ struct PenFinder {
         }
         let squareWidth = page.width / Float(Self.columns)
         let furthest = min(89, Int(Limits.longestPen / squareWidth))
-        for i in 0..<Self.count where isDifferent[i] && !people[i] && distance[i] <= furthest {
-            if let tone = tones[i], let hand, let page = everywhere[i],
-               Self.isSkin(tone, on: page, hand: hand) { continue }
+        for i in 0..<Self.count where isDifferent[i] && distance[i] <= furthest {
+            guard let tone = tones[i], let page = everywhere[i] else { continue }
+            if let hand, Self.isSkin(tone, on: page, hand: hand) { continue }
+            let share = tone.brightness / max(8, page.brightness)
+            if people[i] {
+                // The gaps between fingers are dark, but have the skin's colour.
+                guard let hand, share > Limits.darkestInHand else { continue }
+                let away = tone.colorDistance(to: hand)
+                guard away > Limits.colorInHand, tone.red < page.red + 0.5 * (hand.red - page.red) else { continue }
+                clearness[i] = min(1, away / Limits.clearColor)
+            } else {
+                // The rim of a shadow is only a little different.
+                let dark: Float = share < Limits.darkestShadow ? 0.7 : 0.15
+                clearness[i] = min(1, max(dark, tone.colorDistance(to: page) / Limits.clearColor))
+            }
             isCandidate[i] = true
         }
         if let found = findBar(people: people, tones: tones, page: everywhere, distance: distance, size: (page.width, page.height)) {
@@ -252,22 +279,24 @@ struct PenFinder {
         /// What lies there. Nil is the page.
         func kind(at place: SIMD2<Float>) -> Kind? {
             guard let i = square(at: place) else { return .hidden }
-            return isCandidate[i] ? .candidate : people[i] ? .hidden : nil
+            return clearness[i] > 0.1 ? .candidate : people[i] ? .hidden : nil
         }
         let squares = (0..<Self.count).filter { isCandidate[$0] }
         guard Float(squares.count) * step.x * step.y > Limits.shortestPen * Limits.penWidths.lowerBound else { return nil }
         let places = squares.map(place)
+        let weights = squares.map { clearness[$0] }
 
         var best: (score: Float, bar: PenBar)?
         for degree in stride(from: Float(0), to: 180, by: 4) {
-            if let found = bar(at: degree, places: places, area: step.x * step.y, kind: kind), found.score > best?.score ?? 0 { best = found }
+            if let found = bar(at: degree, places: places, weights: weights, area: step.x * step.y, kind: kind), found.score > best?.score ?? 0 { best = found }
         }
         guard let rough = best else { return nil }
         let roughAngle = atan2(rough.bar.direction.y, rough.bar.direction.x) * 180 / .pi
         for change in stride(from: Float(-3), through: 3, by: 1) {
-            if let found = bar(at: roughAngle + change, places: places, area: step.x * step.y, kind: kind), found.score > best!.score { best = found }
+            if let found = bar(at: roughAngle + change, places: places, weights: weights, area: step.x * step.y, kind: kind), found.score > best!.score { best = found }
         }
         guard var bar = best?.bar else { return nil }
+        bar = joined(bar, places: places, squares: squares, isHand: { square(at: $0).map { people[$0] || clearness[$0] > 0.1 } ?? false })
 
         // It must be in the hand, not just beside it.
         let reach = stride(from: Float(-0.012), through: bar.length + 0.012, by: 0.003)
@@ -283,14 +312,17 @@ struct PenFinder {
             for side in stride(from: Float(-0.8), through: 0.8, by: 0.4) {
                 guard let i = square(at: end + across * (side * bar.halfWidth)) else { continue }
                 seen += 1
-                if people[i] || isCandidate[i] {
+                if people[i], !isCandidate[i] {
+                    // A finger can lie on it, but shows nothing of it.
+                    seen -= 1
+                } else if isCandidate[i] {
                     other += 1
                 } else if let tone = tones[i], let bare = page[i],
                           abs(tone.brightness / max(8, bare.brightness) - 1) > 0.07 || tone.colorDistance(to: bare) > 0.03 {
                     other += 1
                 }
             }
-            return seen > 0 && other > 0.6 * seen
+            return seen > 1 && other > 0.6 * seen
         }
         let longest = Limits.longestPen
         let direction = bar.direction
@@ -316,9 +348,20 @@ struct PenFinder {
         func distanceBetween(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { ((a - b) * (a - b)).sum().squareRoot() }
         // The thinner end is the tip. It isn't made longer, because that would
         // hide the picture just where the person draws.
-        if fullness(of: bar.end, inwards: -direction) < fullness(of: bar.tip, inwards: direction) {
+        // Somebody who writes also holds the pen so that the tip points away
+        // from the hand, which counts when both ends look alike.
+        let center = (bar.tip + bar.end) / 2
+        var hand = SIMD2<Float>.zero, handCount: Float = 0
+        for i in stride(from: 0, to: Self.count, by: 3) where people[i] {
+            let place = place(i)
+            if distanceBetween(place, center) < 0.07 { hand += place; handCount += 1 }
+        }
+        if handCount > 0 { hand /= handCount } else { hand = center }
+        let pointsAway = (distanceBetween(bar.tip, hand) - distanceBetween(bar.end, hand)) / max(0.01, bar.length)
+        if fullness(of: bar.tip, inwards: direction) - fullness(of: bar.end, inwards: -direction) > 0.8 * pointsAway {
             (bar.tip, bar.end) = (bar.end, bar.tip)
         }
+        bar = widened(bar, places: places, squares: squares)
         bar.end = extended(bar.end, bar.direction)
         // The bar's sides are found from its whole length, so the tip can lie a
         // little beside the middle.
@@ -334,11 +377,102 @@ struct PenFinder {
         return bar
     }
 
+    /// Fingers often hide the middle of a pen, and seen from the side its two
+    /// parts don't lie on quite the same line. So this looks for the other part
+    /// beyond the fingers and draws the pen through both.
+    private func joined(
+        _ bar: PenBar, places: [SIMD2<Float>], squares: [Int], isHand: (SIMD2<Float>) -> Bool
+    ) -> PenBar {
+        let across = SIMD2(-bar.direction.y, bar.direction.x)
+        var best = bar
+        var bestWeight: Float = 0
+        for part in parts(of: squares, places: places) where part.count >= 8 {
+            var middle = SIMD2<Float>.zero, weight: Float = 0
+            for i in part { middle += places[i] * clearness[squares[i]]; weight += clearness[squares[i]] }
+            middle /= weight
+            let along = ((middle - bar.tip) * bar.direction).sum()
+            // The nearer end of the bar, and the way from it to the other part.
+            guard along < 0 || along > bar.length else { continue }
+            let near = along < 0 ? bar.tip : bar.end
+            let gap = along < 0 ? -along : along - bar.length
+            let center = (bar.tip + bar.end) / 2
+            let aside = abs(((middle - center) * across).sum())
+            // The direction of a short part isn't certain.
+            let bend: Float = bar.length < 0.045 ? 0.65 : 0.3
+            guard gap < Limits.longestHidden, aside < bend * (gap + bar.length / 2), weight > bestWeight else { continue }
+
+            // Only fingers may lie between them.
+            let steps = stride(from: Float(0.1), through: 0.9, by: 0.1).map { isHand(near + (middle - near) * $0) }
+            guard steps.filter({ $0 }).count >= 7 else { continue }
+
+            let line = middle - center
+            let direction = line / (line * line).sum().squareRoot()
+            let side = SIMD2(-direction.y, direction.x)
+            let reach = part.map { ((places[$0] - center) * direction).sum() }.sorted()
+            var back: [Float] = []
+            for i in places.indices where clearness[squares[i]] > 0.5 {
+                let place = places[i] - center
+                let along = (place * direction).sum()
+                if abs((place * side).sum()) < bar.halfWidth, along < 0, along > -bar.length { back.append(along) }
+            }
+            back.sort()
+            bestWeight = weight
+            best = PenBar(
+                tip: center + direction * reach[reach.count - 1 - reach.count / 50],
+                end: center + direction * (back.isEmpty ? -bar.length / 2 : back[back.count / 50]),
+                halfWidth: bar.halfWidth
+            )
+        }
+        return best
+    }
+
+    /// Makes the back of the pen as wide as it really looks, and moves it to the
+    /// middle of what's seen there. It's nearer to the camera than the tip.
+    private func widened(_ bar: PenBar, places: [SIMD2<Float>], squares: [Int]) -> PenBar {
+        let across = SIMD2(-bar.direction.y, bar.direction.x)
+        var asides: [Float] = [], alongs: Float = 0
+        for i in places.indices where clearness[squares[i]] > 0.5 {
+            let place = places[i] - bar.tip
+            let along = (place * bar.direction).sum(), aside = (place * across).sum()
+            guard along > max(0.012, bar.length / 3), along < bar.length + 0.004, abs(aside) < bar.halfWidth + 0.005 else { continue }
+            asides.append(aside)
+            alongs += along
+        }
+        guard asides.count > 25 else { return bar }
+        asides.sort()
+        let low = asides[asides.count / 25], high = asides[asides.count - 1 - asides.count / 25]
+        var result = bar
+        // The tip stays where it is, so the rest turns around it.
+        result.end += across * ((low + high) / 2 * bar.length / (alongs / Float(asides.count)))
+        result.halfWidth = min(Limits.penWidths.upperBound, max(Limits.penWidths.lowerBound, high - low + 0.001)) / 2
+        return result
+    }
+
+    /// Groups of clear squares that touch each other.
+    private func parts(of squares: [Int], places: [SIMD2<Float>]) -> [[Int]] {
+        var number = [Int: Int]()
+        for (i, square) in squares.enumerated() where clearness[square] > 0.5 { number[square] = i }
+        var result: [[Int]] = []
+        for square in squares {
+            guard let first = number.removeValue(forKey: square) else { continue }
+            var part = [first]
+            var next = 0
+            while next < part.count {
+                for neighbour in Self.neighbours(of: squares[part[next]]) {
+                    if let i = number.removeValue(forKey: neighbour) { part.append(i) }
+                }
+                next += 1
+            }
+            result.append(part)
+        }
+        return result
+    }
+
     private enum Kind { case candidate, hidden }
 
     /// The best bar in one direction, if there is any. The score is the area it
     /// explains, minus what lies right beside it.
-    private func bar(at degree: Float, places: [SIMD2<Float>], area: Float, kind: (SIMD2<Float>) -> Kind?) -> (score: Float, bar: PenBar)? {
+    private func bar(at degree: Float, places: [SIMD2<Float>], weights: [Float], area: Float, kind: (SIMD2<Float>) -> Kind?) -> (score: Float, bar: PenBar)? {
         let angle = degree * .pi / 180
         let direction = SIMD2(cos(angle), sin(angle))
         let across = SIMD2(-direction.y, direction.x)
@@ -346,22 +480,22 @@ struct PenFinder {
         let offsets = places.map { ($0 * across).sum() }
         let lowest = offsets.min()! - 0.02
         var counts = [Float](repeating: 0, count: Int((offsets.max()! + 0.02 - lowest) / bin) + 1)
-        for offset in offsets { counts[Int((offset - lowest) / bin)] += 1 }
+        for (offset, weight) in zip(offsets, weights) { counts[Int((offset - lowest) / bin)] += weight }
         var sums: [Float] = [0]
         for count in counts { sums.append(sums.last! + count) }
 
         var best: (score: Float, bar: PenBar)?
-        for width in stride(from: 6, through: 15, by: 3) where counts.count > width + 8 {
+        for width in stride(from: 6, through: 18, by: 3) where counts.count > width + 8 {
             var top: (score: Float, left: Int) = (0, 0)
             for left in 4..<(counts.count - width - 4) {
                 let inside = sums[left + width] - sums[left]
                 let beside = sums[left] - sums[left - 4] + sums[left + width + 4] - sums[left + width]
-                if inside - beside > top.score { top = (inside - beside, left) }
+                if inside - 0.6 * beside > top.score { top = (inside - 0.6 * beside, left) }
             }
             guard top.score > 0 else { continue }
             let from = lowest + Float(top.left) * bin
             let to = from + Float(width) * bin
-            let found = segment(places, offsets: offsets, direction: direction, across: across, from: from, to: to, area: area, kind: kind)
+            let found = segment(places, weights: weights, offsets: offsets, direction: direction, across: across, from: from, to: to, area: area, kind: kind)
             if let found, found.score > best?.score ?? 0 { best = found }
         }
         return best
@@ -369,12 +503,12 @@ struct PenFinder {
 
     /// The longest connected part between two parallel lines.
     private func segment(
-        _ places: [SIMD2<Float>], offsets: [Float], direction: SIMD2<Float>, across: SIMD2<Float>,
+        _ places: [SIMD2<Float>], weights: [Float], offsets: [Float], direction: SIMD2<Float>, across: SIMD2<Float>,
         from: Float, to: Float, area: Float, kind: (SIMD2<Float>) -> Kind?
     ) -> (score: Float, bar: PenBar)? {
-        var inside: [(along: Float, offset: Float)] = []
+        var inside: [(along: Float, offset: Float, weight: Float)] = []
         for i in places.indices where offsets[i] >= from && offsets[i] < to {
-            inside.append(((places[i] * direction).sum(), offsets[i]))
+            inside.append(((places[i] * direction).sum(), offsets[i], weights[i]))
         }
         inside.sort { $0.along < $1.along }
         // Parts with a gap between them that a finger can explain belong together.
@@ -386,13 +520,14 @@ struct PenFinder {
         }
         if inside.count - start > best.count { best = inside[start...] }
         // Less than half a square centimetre isn't enough to be sure.
-        guard Float(best.count) * area > 0.00005 else { return nil }
+        let sum = best.reduce(Float(0)) { $0 + $1.weight }
+        guard sum * area > 0.00004 else { return nil }
 
         // A few squares at the ends are noise.
         let low = best[best.startIndex + best.count / 50].along
         let high = best[best.endIndex - 1 - best.count / 50].along
-        let middle = best.reduce(Float(0)) { $0 + $1.offset } / Float(best.count)
-        let spread = (best.reduce(Float(0)) { $0 + ($1.offset - middle) * ($1.offset - middle) } / Float(best.count)).squareRoot()
+        let middle = best.reduce(Float(0)) { $0 + $1.offset * $1.weight } / sum
+        let spread = (best.reduce(Float(0)) { $0 + ($1.offset - middle) * ($1.offset - middle) * $1.weight } / sum).squareRoot()
         // The squares of a bar are spread evenly over its width.
         let halfWidth = spread * 1.732
         guard high - low > Limits.shortestPen, Limits.penWidths.contains(2 * halfWidth),
@@ -404,7 +539,7 @@ struct PenFinder {
         for i in places.indices {
             let away = abs(offsets[i] - middle)
             let along = (places[i] * direction).sum()
-            if along > low, along < high, away > halfWidth + 0.0015, away < halfWidth + 0.0055 { beside += 1 }
+            if along > low, along < high, away > halfWidth + 0.0015, away < halfWidth + 0.0055 { beside += weights[i] }
         }
         // Between its ends there's only pen, or fingers in front of it.
         let line = across * middle
@@ -419,8 +554,8 @@ struct PenFinder {
             }
         }
         let pageArea = page * 0.002 * 2 * halfWidth / 3
-        let score = (Float(best.count) - 1.5 * beside) * area - pageArea
-        guard seen > 2 * page, score > 0.4 * Float(best.count) * area else { return nil }
+        let score = (sum - 0.6 * beside) * area - pageArea
+        guard seen > 2 * page, score > 0.4 * sum * area else { return nil }
         return (score, PenBar(tip: line + direction * low, end: line + direction * high, halfWidth: halfWidth))
     }
 

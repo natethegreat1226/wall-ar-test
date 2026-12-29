@@ -16,6 +16,8 @@ struct TestReport {
         var correction: Float?
         /// How warm the phone is. A hot phone slows down.
         var temperature: String?
+        /// How busy the app keeps the processor, in percent of one core.
+        var processor: Int?
         /// The share of the page or picture that a hand covers, from 0 to 1.
         var covered: Float?
         /// Whether the picture could be seen, such as "shows" or "hand hides 12%".
@@ -82,7 +84,7 @@ struct TestReport {
             "drift checks: \(driftSummary)",
             "biggest correction by ARKit: \(largestCorrection)",
             "page: \(pageSummary)",
-            "phone: \(samples.last?.temperature ?? "unknown")",
+            "phone: \(samples.last?.temperature ?? "unknown"), processor \(processorSummary)",
             "",
             "EVENTS (seconds from the start)",
         ]
@@ -127,6 +129,11 @@ struct TestReport {
     }
 
     // MARK: - Summary lines
+
+    private var processorSummary: String {
+        let loads = samples.compactMap(\.processor).sorted()
+        return loads.isEmpty ? "unknown" : "typical \(loads[loads.count / 2])%, most \(loads.last!)% of one core"
+    }
 
     private var trackingSummary: String {
         guard !samples.isEmpty else { return "no data" }

@@ -300,6 +300,11 @@ for (name, ink) in [("blue", penBlue), ("red", inkRed)] {
     handLook(&finder, time: 1.45, people: isSeen) { x, y in scene(x, y, pen: ink) }
     check(finder.pen != nil, "pen: it isn't learned in a moment without a hand")
 }
+// Apple's detection often takes the pen between the fingers for the hand.
+var swallowed = learned()
+for i in 0..<5 { handLook(&swallowed, time: 0.7 + Double(i) / 30, people: isHand) { x, y in scene(x, y, pen: penBlue) } }
+let swallowedError = swallowed.pen.map { far($0.tip, SIMD2(-0.018, -0.036)) } ?? 9
+check(swallowedError < 0.004, "pen: the tip is \(swallowedError * 1000) mm off when the rest counts as the hand")
 var emptyHand = learned()
 for i in 0..<10 { handLook(&emptyHand, time: 0.7 + Double(i) / 30, people: isHand) { x, y in scene(x, y, pen: nil) } }
 check(emptyHand.pen == nil, "pen: a hand without one has none, also with a shadow, a line and a ruler")

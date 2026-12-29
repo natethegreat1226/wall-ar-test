@@ -138,7 +138,7 @@ the hand, and orange the pen.
 | `Feedback` | Short vibrations |
 | `Coach` | Tips when it's too dark or the angle is too flat |
 | `VideoRecorder`, `TestClip` | Record time-lapses and test clips |
-| `TestReport`, `ReportKeeper`, `RoomMap`, `EdgeMarks` | Developer view: report, saving it, map, dots on the edges |
+| `TestReport`, `ReportKeeper`, `ProcessorLoad`, `RoomMap`, `EdgeMarks` | Developer view: report, saving it, map, dots on the edges |
 
 These files are in `App`. `project.yml` has the app's settings, and XcodeGen
 makes the Xcode project from it.

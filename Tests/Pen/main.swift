@@ -26,6 +26,7 @@ struct Place {
 
 var finder = PenFinder()
 var output = Data()
+var clearness = Data()
 var lastHand: [Bool] = []
 var times: [Double] = []
 for (index, picture) in clip.pictures.enumerated() {
@@ -33,6 +34,7 @@ for (index, picture) in clip.pictures.enumerated() {
           (index + 1) * width * height * 3 / 2 <= frames.count
     else {
         output += Data(count: HandMask.columns * HandMask.rows)
+        clearness += Data(count: HandMask.columns * HandMask.rows)
         continue
     }
     let phone = Place(picture.camera)
@@ -72,6 +74,7 @@ for (index, picture) in clip.pictures.enumerated() {
             times.append(Date().timeIntervalSince(before) * 1000)
         }
     }
+    clearness += Data(finder.clearness.map { UInt8($0 * 255) })
     // 1 is the hand, 2 the pen, 3 what could have been a pen.
     output += Data((0..<HandMask.columns * HandMask.rows).map { square in
         let place = SIMD2(
@@ -84,5 +87,7 @@ for (index, picture) in clip.pictures.enumerated() {
     })
 }
 try output.write(to: URL(fileURLWithPath: arguments[4]))
+// How clearly each square is a pen, to find causes.
+if arguments.count > 5 { try clearness.write(to: URL(fileURLWithPath: arguments[5])) }
 times.sort()
 print("typical time \(times[times.count / 2]) ms, longest \(times.last!) ms")

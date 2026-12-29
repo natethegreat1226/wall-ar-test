@@ -49,6 +49,9 @@ struct PageTracker {
     /// From `correctSize`: the first guess of the size was wrong.
     private var sizeProposal: Proposal?
 
+    /// From `correctHeight`: the paper lies higher or lower than thought.
+    private var heightProposal: Proposal?
+
     private var steadier = Steadier()
 
     /// Print and lines on the paper. They keep the picture still while a hand
@@ -65,6 +68,9 @@ struct PageTracker {
     /// The edges have clearly shown the paper since it was last moved. Before
     /// that it could be in the wrong place, and the marks would learn the table.
     private var isPlaceSure = false
+
+    /// Places that the page has just left, to notice when it jumps to and fro.
+    private var leftPlaces: [(page: Page, time: Double)] = []
 
     /// The step in brightness at the paper's edge when it was last seen clearly.
     private var contrast: Float?
@@ -93,6 +99,15 @@ struct PageTracker {
         /// Corrections below this are drift and applied smoothly. Larger ones
         /// mean that the paper was moved.
         static let smallShift: Float = 0.004
+        /// Below this, in pixels, the page's height is right.
+        static let mismatchAtRightHeight: Float = 1.2
+        /// At the right height, the edges fit this much better than before.
+        static let betterAtRightHeight: Float = 0.6
+        static let mostHeightChange: Float = 0.03
+        /// Going back to a place that was left less than this long ago is
+        /// jumping to and fro, if it's further away than `jump`.
+        static let timeToGoBack = 20.0
+        static let jump: Float = 0.02
         /// While this many marks are in place, the paper hasn't moved.
         static let marksToHold = 5
         static let uniqueMarksToHold = 2
@@ -250,6 +265,7 @@ struct PageTracker {
         sizeProposal = nil
         foundProposal = nil
         home = nil
+        leftPlaces = []
         movingUntil = -.infinity
     }
 
@@ -314,7 +330,7 @@ struct PageTracker {
         ) else { return false }
         let isSure = isBelievable(found) || isRestless && found.mismatch < mismatch / 2
             && isBelievable(found, pointsMore: -Limits.pointsToSpare)
-        guard isSure || isFaintButLikely(found) else { return false } // One bad picture doesn't undo what was seen before.
+        guard isSure || isFaintButLikely(found), !isJumpingBack(to: found.page, time: time) else { return false } // One bad picture doesn't undo what was seen before.
 
         // A page that is still being pushed is a bit further on in every look.
         let earlier: Proposal
@@ -370,7 +386,7 @@ struct PageTracker {
               sighting.sides.filter(\.isClearInView).count >= 3,
               sighting.mismatch < Limits.mismatchOfAllSides
         else { return false }
-        move(to: sighting.page)
+        move(to: sighting.page, time: time)
         lastSeen = time
         status = .following
         return true
@@ -384,7 +400,7 @@ struct PageTracker {
         } else {
             speed = Shift()
         }
-        move(to: new)
+        move(to: new, time: time)
         lastSeen = time
         movingUntil = time + Limits.pushEnds
         status = .following
@@ -398,20 +414,22 @@ struct PageTracker {
         return result
     }
 
-    private mutating func move(to newPage: Page) {
+    private mutating func move(to newPage: Page, time: Double) {
         isPlaceSure = false
-        carry(to: newPage)
+        carry(to: newPage, time: time)
         steadier = Steadier()
         nearbyProposal = nil
         farProposal = nil
         sizeProposal = nil
+        heightProposal = nil
         foundProposal = nil
         restlessSince = nil
     }
 
     /// Puts the page somewhere else, with everything that's known about it.
-    private mutating func carry(to newPage: Page) {
+    private mutating func carry(to newPage: Page, time: Double) {
         if let page {
+            if page.largestCornerDistance(to: newPage) > Limits.jump { leftPlaces.append((page, time)) }
             scan.pageMoved(from: page.pose, to: newPage.pose)
             if page.width == newPage.width, page.height == newPage.height {
                 marksPose = marksPose.carried(from: page.pose, to: newPage.pose)
@@ -481,6 +499,8 @@ struct PageTracker {
 
         if !isMeasured, !hasStandardSize, correctSize(view, time: time) { return }
 
+        if isMeasured, !isTouched, correctHeight(view, time: time) { return }
+
         if isHeldByMarks, !showsPush(page, in: view) {
             stayOnMarks(page, view, image: image, camera: camera, time: time, isTouched: isTouched)
             return
@@ -541,6 +561,16 @@ struct PageTracker {
             steadier = Steadier()
             consider(solution.page, as: \.nearbyProposal, time: time)
         }
+    }
+
+    /// Two places that look alike, such as the paper and a frame printed on it,
+    /// would make the picture jump to and fro. The page only goes back to a place
+    /// that it has just left if there's plainly nothing where it is now.
+    private mutating func isJumpingBack(to new: Page, time: Double) -> Bool {
+        guard let page, new.largestCornerDistance(to: page) > Limits.jump else { return false }
+        leftPlaces.removeAll { time - $0.time > Limits.timeToGoBack }
+        return visiblePoints >= Limits.pointsWhenGone
+            && leftPlaces.contains { $0.page.largestCornerDistance(to: new) < Limits.jump / 2 }
     }
 
     /// Whether the edges clearly say that the paper is somewhere else.
@@ -664,6 +694,25 @@ struct PageTracker {
         return sizeProposal == nil
     }
 
+    /// On a pad, the paper lies about a centimetre above the table. Then it looks
+    /// larger than it should, no place fits all four sides, and the page slides
+    /// from one to the other. Returns true if the height changed.
+    private mutating func correctHeight(_ view: PageSolver.View, time: Double) -> Bool {
+        guard let page, view.sides.count == 4, view.sides.filter(\.isClear).count >= 3, view.sides.allSatisfy(\.isGood),
+              let flat = solver.solve(page, views: [view], freedom: .place),
+              flat.mismatch > Limits.mismatchAtRightHeight,
+              let solution = solver.solve(page, views: [view], freedom: .placeAndDesk),
+              solution.mismatch < Limits.betterAtRightHeight * flat.mismatch,
+              solution.mismatch < Limits.mismatchAtRightHeight,
+              abs(dot(solution.page.pose.center - page.pose.center, page.pose.normal)) < Limits.mostHeightChange
+        else {
+            heightProposal = nil
+            return false
+        }
+        consider(solution.page, as: \.heightProposal, time: time)
+        return heightProposal == nil
+    }
+
     /// True when two sides that meet in a corner can both be seen.
     private func showsCorner(_ sides: [EdgeFinder.Side]) -> Bool {
         sides.indices.contains { sides[$0].isGood && sides[($0 + 1) % sides.count].isGood }
@@ -678,7 +727,7 @@ struct PageTracker {
         else { return false }
 
         if fitted.largestCornerDistance(to: page) > PageFitter.search / 2 {
-            guard let wait = timeBeforeJumping(to: fitted, time: time) else {
+            guard !isJumpingBack(to: fitted, time: time), let wait = timeBeforeJumping(to: fitted, time: time) else {
                 farProposal = nil
                 return false
             }
@@ -749,7 +798,7 @@ struct PageTracker {
 
         if proposal.count >= Limits.looksBeforeMoving,
            time - proposal.firstSeen >= max(wait, Limits.timeBeforeMoving) {
-            carry(to: newPage)
+            carry(to: newPage, time: time)
             steadier = Steadier()
             // A far proposal outlives a near one: a lifted sheet also looks as
             // if it had slid a little.
@@ -757,6 +806,7 @@ struct PageTracker {
             if kind != \.nearbyProposal {
                 farProposal = nil
                 sizeProposal = nil
+                heightProposal = nil
             }
         }
     }

@@ -32,8 +32,8 @@ actor PenWorker {
     }
 
     /// The time from the camera's picture until the mask is on the screen, about
-    /// two pictures.
-    private static let delay: Float = 0.035
+    /// one picture and the time to find the pen.
+    private static let delay: Float = 0.045
 
     private var finder = PenFinder()
     private var lastPage: Page?
