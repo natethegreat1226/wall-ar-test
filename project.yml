@@ -14,7 +14,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.traceoverlay.wallartest
         MARKETING_VERSION: "19.0"
-        CURRENT_PROJECT_VERSION: "19"
+        CURRENT_PROJECT_VERSION: "19.1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
     info:

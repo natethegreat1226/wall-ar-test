@@ -28,9 +28,12 @@ your main one, because its password goes into a program that Apple didn't make.
 
 The app stops opening after 7 days. Repeat step 5 to renew it.
 
-## Wall mode
+## On a surface
 
-1. Aim at the wall and step slowly to the side until it says **Wall found**.
+A surface is a wall, a table, or anything else that's flat and stays where it is.
+Choose **Surface** or **Paper** at the top of **Position**.
+
+1. Aim at the surface and move slowly to the side until it says **Surface found**.
 2. Tap **Place picture here**. At 60 cm wide, every square of the grid is 10 cm.
 
 On a nearly bare wall ARKit can lose its place, for example when a hand comes
@@ -38,7 +41,7 @@ in. The app then holds on to details near the picture, such as a light switch or
 a few strips of tape. It has to see them from two sides first, so walk past the
 picture once after placing it.
 
-## Paper mode
+## On paper
 
 1. Aim at the table and move the phone slowly to the side until it says
    **Table found**.
@@ -51,31 +54,33 @@ The picture stays put when a hand covers part of the page, and it follows when
 the paper is moved. While you push the paper, the picture goes along. If it was
 moved further, the app searches the whole table for a sheet of the same size.
 
-**Fit to page** (in **Adjust**) makes the picture as large as the page allows. In
-wall mode it switches to paper mode and looks for the page.
+**Fit to page** (in **Position**) makes the picture as large as the page allows. On
+a surface it switches to **Paper** and looks for the page.
 
 A pad of paper works too: the app uses the top sheet, not the foot of the pad.
 
 ## While you trace
 
-The buttons at the right hide the picture, make it blink, lock it, switch the
+The buttons at the right hide the picture, lock it, switch the
 light on, and record a time-lapse. Locked means that your fingers and the
 panels can't move the picture by accident.
 
 - **Grid** draws square fields over your photo, to copy it field by field.
   Without a photo the app shows a test grid.
 - **Fingers** drag, pinch and turn the picture.
-- **Style** turns a photo into lines, grey or a few tones, and can remove the
-  background.
-- **Adjust** has the size, the opacity, steps of 1 mm, and the hand mask, which
-  shows your hand in front of the picture. It uses Apple's people
-  detection, which doesn't know pens.
-- **Save wall** (in **Adjust**, wall mode) keeps the picture and a map of the
-  room, to go on with a mural another day. **Open wall** hangs it back in the
-  same place: stand where you stood when you saved it. The app keeps one wall.
+- **Adjust** has the look: grey, lines or a few tones, the opacity, removing the
+  background, and the hand mask. **Lines** come from a photo or from a drawing.
+- **Hand mask** shows your hand and the pen in it in front of the picture. It
+  only works while Apple's people detection sees a hand, and only adds what
+  touches that hand, so other things on the page don't make holes in the picture.
+- **Position** has the choice between surface and paper, the size, turning, and
+  steps of 1 mm.
+- **Save surface** (in **Position**) keeps the picture and a map of the room, to
+  go on with a mural another day. **Open saved** puts it back in the same place:
+  stand where you stood when you saved it. The app keeps one surface.
 
 If the picture is off, tap **Find page again** (paper) or aim and tap **Move
-picture here** (wall).
+picture here** (surface).
 
 ## Measure drift
 
@@ -93,13 +98,14 @@ wanders, and doesn't look for the page.
 **Developer** shows ARKit's points in the camera view, and either live
 numbers or a 3D map of the room (drag to turn it) with a graph. In paper mode the page's edges
 get dots: green matches, pink is hidden, grey is outside the picture. Red shows
-where Apple sees a hand.
+the hand, orange the pen, and blue a shadow that Apple took for a hand.
 
 - **Flag it** marks this moment in the report.
 - **Test clip** records up to 30 seconds of the camera, without the picture, and
   what the app knew at every moment. Share the file, so that a problem can be
   replayed on a computer. `Tests/Clip/read-clip.py` takes the data out. The clip shows whatever the camera sees.
-- **Report** copies the numbers as text, or shares them as a data file.
+- **Report** copies the numbers as text, or shares them as a data file. It covers
+  the whole test, is saved every ten seconds, and the last few tests are kept.
 
 ## The code
 
@@ -120,13 +126,14 @@ where Apple sees a hand.
 | `ScanGuide`, `PageOutline` | The drawing that shows where to hold the phone, and the frame around the page |
 | `CalmMessage` | Keeps messages on the screen long enough to read them |
 | `PageSearch` | Finds the page again when it was moved |
-| `HandMask` | Where Apple sees a hand on the page, and our own hand finding for iPhones without Apple's |
+| `HandAndPen`, `HandWorker` | The hand mask: starts from Apple's hand, takes shadows away and adds the pen |
+| `HandMask` | Our own hand finding for iPhones without Apple's |
 | `Page`, `CameraView`, `PictureGeometry`, `Transforms` | The maths |
-| `HandOverlay`, `FlatMap` | The red mask in the developer view |
+| `HandOverlay`, `FlatMap` | The coloured mask in the developer view |
 | `Feedback` | Short vibrations |
 | `Coach` | Tips when it's too dark or the angle is too flat |
 | `VideoRecorder`, `TestClip` | Record time-lapses and test clips |
-| `TestReport`, `RoomMap`, `EdgeMarks` | Developer view: report, map, dots on the edges |
+| `TestReport`, `ReportKeeper`, `RoomMap`, `EdgeMarks` | Developer view: report, saving it, map, dots on the edges |
 
 These files are in `App`. `project.yml` has the app's settings, and XcodeGen
 makes the Xcode project from it.
@@ -141,6 +148,7 @@ makes the Xcode project from it.
 | `Tests/Replay` | Following the page in a test clip from the app | By hand |
 | `Tests/Simulator` | Many random drawing sessions: paper, table, light, hand, pushes | A few in `Tests/run-linux.sh`, more by hand |
 | `Tests/PublicPages` | Following real sheets in the public SmartDoc recordings | By hand |
+| `Tests/HandAndPen` | The hand mask on a test clip | By hand |
 | `Tests/Clip`, `Tests/Mask` | Page and hand finding on other recordings | By hand |
 
 None of them can test ARKit itself. That needs a real iPhone.

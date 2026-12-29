@@ -5,7 +5,7 @@ import SwiftUI
 struct ContentView: View {
     /// The panels that can be opened above the bottom row, one at a time.
     enum Panel {
-        case style, adjust, developer
+        case adjust, position, developer
     }
 
     @StateObject private var session = PictureSession()
@@ -112,13 +112,13 @@ struct ContentView: View {
             return "Allow the camera in Settings, under AR Vision."
         }
         if session.isOpeningWall {
-            return "Looking for your saved wall. Stand where you stood before and move the phone slowly."
+            return "Looking for your saved surface. Stand where you stood before and move the phone slowly."
         }
         if session.cannotFindRoom {
-            return "Can't find the wall again. Aim at it from where you stood, or tap Start over under Adjust."
+            return "Can't find the surface again. Aim at it from where you stood, or tap Start over under Position."
         }
         if session.trackingStatus == "Too few details" {
-            return "The wall is too plain. Put up a few strips of tape or make some pencil marks."
+            return "The surface is too plain. Put up a few strips of tape or make some pencil marks."
         }
         if let tip = session.tip {
             return tip
@@ -129,10 +129,10 @@ struct ContentView: View {
         if session.isSpotMarked {
             return "Move around, aim at the same detail again, then tap Check."
         }
-        return session.mode == .wall ? wallInstruction : paperInstruction
+        return session.mode == .surface ? surfaceInstruction : paperInstruction
     }
 
-    private var wallInstruction: String {
+    private var surfaceInstruction: String {
         if session.isPlaced {
             if session.isOnTable {
                 return "Drawing on paper? Tap Fit to page, then the picture follows the sheet."
@@ -142,9 +142,9 @@ struct ContentView: View {
                 : "Drag, pinch and turn the picture with your fingers."
         }
         switch session.target {
-        case .nothing: return "Aim at the wall and step slowly to the side."
-        case .guessed: return "Wall guessed. Keep moving a little, or place it now."
-        case .measured, .extended: return "Wall found. Tap Place here."
+        case .nothing: return "Aim at a wall or table and move slowly to the side. For a sheet of paper, tap Position."
+        case .guessed: return "Surface guessed. Keep moving a little, or place it now."
+        case .measured, .extended: return "Surface found. For a sheet of paper, choose Paper under Position."
         }
     }
 
@@ -184,12 +184,12 @@ struct ContentView: View {
             }
 
             switch openPanel {
-            case .style: StylePanel(session: session)
             case .adjust: AdjustPanel(session: session)
+            case .position: PositionPanel(session: session)
             case .developer: DeveloperView(session: session)
             case nil where session.isScanning:
                 ScanGuide(model: session.scanModel) { session.skipScan() }
-            case nil: modeSwitch
+            case nil: EmptyView()
             }
 
             HStack(spacing: 8) {
@@ -211,19 +211,6 @@ struct ContentView: View {
         .background(.black.opacity(0.75))
     }
 
-    /// Like the modes in Apple's camera: the yellow one is on.
-    private var modeSwitch: some View {
-        HStack(spacing: 28) {
-            ForEach(PictureSession.Mode.allCases, id: \.self) { mode in
-                Button(mode.rawValue.uppercased()) { session.mode = mode }
-                    .font(.system(size: 14, weight: session.mode == mode ? .semibold : .regular))
-                    .foregroundStyle(session.mode == mode ? .yellow : .white)
-                    .frame(minWidth: 60, minHeight: 32)
-                    .accessibilityAddTraits(session.mode == mode ? .isSelected : [])
-            }
-        }
-    }
-
     /// Bright while there is something to place. Once the picture is there it
     /// steps back, but stays in the same spot to place it again.
     @ViewBuilder
@@ -232,7 +219,7 @@ struct ContentView: View {
             mainButton("Cancel", symbol: "xmark", isBright: false) { session.cancelOpening() }
         } else if session.isFindingPage {
             mainButton("Stop looking", symbol: "xmark", isBright: false) { session.stopFindingPage() }
-        } else if session.mode == .wall {
+        } else if session.mode == .surface {
             mainButton(
                 session.isPlaced ? "Move picture here" : "Place picture here",
                 symbol: session.isPlaced ? "arrow.up.and.down.and.arrow.left.and.right" : "plus.viewfinder",
@@ -268,8 +255,8 @@ struct ContentView: View {
                 session.showsGrid.toggle()
             }
             .disabled(!session.hasPhoto) // Without a photo, the test grid shows already.
-            panelTab("Style", symbol: "wand.and.stars", opens: .style)
             panelTab("Adjust", symbol: "slider.horizontal.3", opens: .adjust)
+            panelTab("Position", symbol: "move.3d", opens: .position)
             panelTab("Developer", symbol: "wrench.and.screwdriver", opens: .developer)
         }
     }

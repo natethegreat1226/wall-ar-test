@@ -14,14 +14,8 @@ struct SurfaceFinder {
 @MainActor
 final class PictureSession: ObservableObject {
     enum Mode: String, CaseIterable {
-        case wall = "Wall"
+        case surface = "Surface"
         case paper = "Paper"
-    }
-
-    enum HandMethod: String, CaseIterable {
-        case off = "Off"
-        case apple = "Apple"
-        case ours = "Ours"
     }
 
     struct FinishedRecording {
@@ -56,10 +50,9 @@ final class PictureSession: ObservableObject {
     @Published var layout = PictureLayout()
     @Published var opacity: Float = 0.7
     @Published var filter = PictureFilter()
-    @Published var handMethods: [Mode: HandMethod] = [.wall: .apple, .paper: .apple]
+    @Published var masksHand = true
     @Published var isLocked = false
     @Published var isHidden = false
-    @Published var isBlinking = false
     @Published var lightIsOn = false
     @Published var showsDeveloperMarks = false
 
@@ -72,8 +65,7 @@ final class PictureSession: ObservableObject {
         return view
     }()
 
-    static let availableHandMethods: [HandMethod] = [.off, .apple]
-    var handMethod: HandMethod { handMethods[mode] ?? .off }
+    var earlierReports: [ReportKeeper.Saved] { [] }
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
@@ -89,12 +81,12 @@ final class PictureSession: ObservableObject {
             hasPhoto = false
             return
         }
-        if arguments.contains("wall") {
-            mode = .wall
+        if arguments.contains("surface") {
+            mode = .surface
             isOnTable = arguments.contains("table")
             return
         }
-        filter.style = .outline
+        filter.style = arguments.contains("photo") ? .original : .outline
         let page = Page(
             pose: PicturePose(
                 center: .zero, right: Vector(1, 0, 0), up: Vector(0, 0, -1), normal: Vector(0, 1, 0)
@@ -162,8 +154,8 @@ final class PictureSession: ObservableObject {
 struct ScreensApp: App {
     private var panel: ContentView.Panel? {
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("style") { return .style }
         if arguments.contains("adjust") { return .adjust }
+        if arguments.contains("position") { return .position }
         if arguments.contains("developer") { return .developer }
         return nil
     }

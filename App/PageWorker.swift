@@ -88,7 +88,7 @@ actor PageWorker {
         let start = Date()
         var output = Output()
 
-        withImage(of: input.picture) { image in
+        input.picture.withColorImage { image in
             var watched: Page?
             switch input.job {
             case .find(let table):
@@ -165,42 +165,14 @@ actor PageWorker {
         imageSize image: GrayImage,
         camera: CameraView
     ) -> [Bool]? {
-        CVPixelBufferLockBaseAddress(people, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(people, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(people) else { return nil }
-
-        return HandMask.squares(
-            on: page,
-            coveredIn: GrayImage(
-                pixels: UnsafePointer(base.assumingMemoryBound(to: UInt8.self)),
-                width: CVPixelBufferGetWidth(people),
-                height: CVPixelBufferGetHeight(people),
-                bytesPerRow: CVPixelBufferGetBytesPerRow(people)
-            ),
-            imageSize: Pixel(Float(image.width), Float(image.height)),
-            camera: camera
-        )
-    }
-
-    /// Gives access to the brightness and the colours of the camera's picture.
-    private func withImage(of picture: CVPixelBuffer, action: (ColorImage) -> Void) {
-        CVPixelBufferLockBaseAddress(picture, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
-        guard CVPixelBufferGetPlaneCount(picture) == 2,
-              let brightness = CVPixelBufferGetBaseAddressOfPlane(picture, 0),
-              let colors = CVPixelBufferGetBaseAddressOfPlane(picture, 1)
-        else { return }
-
-        action(ColorImage(
-            gray: GrayImage(
-                pixels: UnsafePointer(brightness.assumingMemoryBound(to: UInt8.self)),
-                width: CVPixelBufferGetWidthOfPlane(picture, 0),
-                height: CVPixelBufferGetHeightOfPlane(picture, 0),
-                bytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(picture, 0)
-            ),
-            colors: UnsafePointer(colors.assumingMemoryBound(to: UInt8.self)),
-            colorBytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(picture, 1)
-        ))
+        var result: [Bool]?
+        people.withGrayImage {
+            result = HandMask.squares(
+                on: page, coveredIn: $0,
+                imageSize: Pixel(Float(image.width), Float(image.height)), camera: camera
+            )
+        }
+        return result
     }
 }
 

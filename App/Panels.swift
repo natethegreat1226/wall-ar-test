@@ -7,7 +7,6 @@ struct SideButtons: View {
     var body: some View {
         VStack(spacing: 14) {
             button("Hide picture", isOn: $session.isHidden, on: "eye.slash.fill", off: "eye.fill")
-            button("Blink picture", isOn: $session.isBlinking, on: "circle.righthalf.filled", off: "circle.lefthalf.filled")
             button("Lock picture", isOn: $session.isLocked, on: "lock.fill", off: "lock.open.fill")
             button("Light", isOn: $session.lightIsOn, on: "bolt.fill", off: "bolt.slash.fill")
             button("Record time-lapse", isOn: isRecording, on: "stop.circle.fill", off: "record.circle")
@@ -36,9 +35,11 @@ struct SideButtons: View {
     }
 }
 
-/// Turns the picture into something that's easy to trace.
-struct StylePanel: View {
+/// How the picture looks: its style, the opacity, and the hand in front of it.
+struct AdjustPanel: View {
     @ObservedObject var session: PictureSession
+    /// Lines are found in another way in a drawing than in a photo.
+    @State private var lineStyle = PictureFilter.Style.outline
 
     private struct Ink {
         let name: String
@@ -54,18 +55,42 @@ struct StylePanel: View {
         Ink(name: "White", color: SIMD3(255, 255, 255)),
     ]
 
-    private var hasLines: Bool {
-        session.filter.style == .drawing || session.filter.style == .outline
+    private var hasLines: Bool { session.filter.style.hasLines }
+
+    /// What the first row offers. Both kinds of lines are one choice there.
+    private var style: Binding<PictureFilter.Style> {
+        Binding(
+            get: { hasLines ? .outline : session.filter.style },
+            set: { session.filter.style = $0 == .outline ? lineStyle : $0 }
+        )
+    }
+
+    private var linesFrom: Binding<PictureFilter.Style> {
+        Binding(
+            get: { session.filter.style },
+            set: {
+                lineStyle = $0
+                session.filter.style = $0
+            }
+        )
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            Picker("Style", selection: $session.filter.style) {
-                ForEach(PictureFilter.Style.allCases, id: \.self) { Text($0.rawValue) }
+            Picker("Style", selection: style) {
+                ForEach([PictureFilter.Style.original, .gray, .outline, .tones], id: \.self) { Text($0.rawValue) }
             }
             .pickerStyle(.segmented)
 
             if hasLines {
+                HStack {
+                    Text("Lines from a").font(.subheadline)
+                    Picker("Lines from a", selection: linesFrom) {
+                        Text("Photo").tag(PictureFilter.Style.outline)
+                        Text("Drawing").tag(PictureFilter.Style.drawing)
+                    }
+                    .pickerStyle(.segmented)
+                }
                 LabeledSlider(
                     label: "Detail \(Int(session.filter.detail))",
                     value: $session.filter.detail,
@@ -83,15 +108,24 @@ struct StylePanel: View {
                 Stepper("\(session.filter.toneCount) tones", value: $session.filter.toneCount, in: 2...8)
                     .font(.subheadline)
             }
+            LabeledSlider(
+                label: "Opacity \(Int((session.opacity * 100).rounded()))%",
+                value: $session.opacity,
+                range: 0.1...1
+            )
             HStack {
+                Toggle("Hand mask", systemImage: "hand.raised", isOn: $session.masksHand)
                 Toggle("Remove background", isOn: $session.filter.removesBackground)
-                    .toggleStyle(.button)
-                    .font(.subheadline)
                 Spacer()
                 if session.isPreparingPicture {
                     ProgressView()
                 }
             }
+            .toggleStyle(.button)
+            .font(.subheadline)
+        }
+        .onAppear {
+            if hasLines { lineStyle = session.filter.style }
         }
     }
 
@@ -116,14 +150,18 @@ struct StylePanel: View {
     }
 }
 
-/// Size, opacity, the hand mask, and saving a wall.
-struct AdjustPanel: View {
+/// Where the picture is: on a surface or on paper, its size and its place.
+struct PositionPanel: View {
     @ObservedObject var session: PictureSession
     @State private var isAskingToReplace = false
 
     var body: some View {
         VStack(spacing: 8) {
-            if session.mode == .wall {
+            Picker("Place the picture on", selection: $session.mode) {
+                ForEach(PictureSession.Mode.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            if session.mode == .surface {
                 LabeledSlider(
                     label: "Width \(Int((session.layout.width * 100).rounded())) cm",
                     value: $session.layout.width,
@@ -135,18 +173,6 @@ struct AdjustPanel: View {
                     value: $session.layout.fill,
                     range: 0.2...1.5
                 )
-            }
-            LabeledSlider(
-                label: "Opacity \(Int((session.opacity * 100).rounded()))%",
-                value: $session.opacity,
-                range: 0.1...1
-            )
-            HStack {
-                Text("Hand mask").font(.subheadline)
-                Picker("Hand mask", selection: handMethod) {
-                    ForEach(PictureSession.availableHandMethods, id: \.self) { Text($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
             }
             HStack {
                 Button("Fit to page", systemImage: "arrow.up.left.and.arrow.down.right") {
@@ -163,15 +189,15 @@ struct AdjustPanel: View {
             }
             .buttonStyle(.bordered)
             .font(.subheadline)
-            if session.mode == .wall {
-                wallButtons
+            if session.mode == .surface {
+                saveButtons
             }
         }
         .disabled(session.isLocked)
     }
 
-    /// Only one wall is kept, so a new one replaces it.
-    private var wallButtons: some View {
+    /// Only one surface is kept, so a new one replaces it.
+    private var saveButtons: some View {
         HStack {
             Button {
                 if session.wallSavedAt == nil {
@@ -183,12 +209,12 @@ struct AdjustPanel: View {
                 if session.isSavingWall {
                     HStack { ProgressView(); Text("Saving") }
                 } else {
-                    Text("Save wall")
+                    Text("Save surface")
                 }
             }
             .disabled(!session.isPlaced || session.isSavingWall)
 
-            Button("Open wall") { session.openSavedWall() }
+            Button("Open saved") { session.openSavedWall() }
                 .disabled(session.wallSavedAt == nil || session.isSavingWall)
 
             Text(session.wallSavedAt.map {
@@ -200,19 +226,12 @@ struct AdjustPanel: View {
         .buttonStyle(.bordered)
         .font(.subheadline)
         .confirmationDialog(
-            "Replace the saved wall?", isPresented: $isAskingToReplace, titleVisibility: .visible
+            "Replace the saved surface?", isPresented: $isAskingToReplace, titleVisibility: .visible
         ) {
             Button("Replace") { session.saveWall() }
         } message: {
-            Text("The app keeps one wall. The one you saved before will be gone.")
+            Text("The app keeps one surface. The one you saved before will be gone.")
         }
-    }
-
-    private var handMethod: Binding<PictureSession.HandMethod> {
-        Binding(
-            get: { session.handMethod },
-            set: { session.handMethods[session.mode] = $0 }
-        )
     }
 }
 

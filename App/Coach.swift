@@ -38,7 +38,7 @@ struct Coach {
         if let angle = situation.angle, angle > 68 {
             return situation.isOnPaper
                 ? "You see the page from very low. Hold the phone higher."
-                : "You see the wall from the side. Step more in front of it."
+                : "You see the surface from the side. Step more in front of it."
         }
         if situation.isOnPaper, let distance = situation.distance, distance > 0.9 {
             return "The page is far away. Come closer than 90 cm."

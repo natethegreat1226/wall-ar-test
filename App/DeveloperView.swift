@@ -89,6 +89,16 @@ struct DeveloperView: View {
             Button("Share as a data file", systemImage: "square.and.arrow.up") {
                 savedFile = session.saveData().map { SavedFile(url: $0) }
             }
+            let earlier = session.earlierReports
+            if !earlier.isEmpty {
+                Section("Earlier tests") {
+                    ForEach(earlier, id: \.file) { report in
+                        Button(report.startedAt.formatted(date: .abbreviated, time: .shortened)) {
+                            savedFile = SavedFile(url: report.file)
+                        }
+                    }
+                }
+            }
         } label: {
             Label(reportWasCopied ? "Copied" : "Report", systemImage: "doc.text")
         }
@@ -110,7 +120,7 @@ struct DeveloperView: View {
     }
 
     private var graphLabel: String {
-        session.mode == .paper ? "page correction, mm" : "wall correction, mm"
+        session.mode == .paper ? "page correction, mm" : "surface correction, mm"
     }
 
     private var numberColumns: some View {
@@ -145,8 +155,8 @@ struct DeveloperView: View {
         if look.covered != nil || look.people != nil {
             lines.append(String(format: "hand covers %.0f%%", look.handShare * 100))
         }
-        if session.mode == .wall, session.isPlaced {
-            lines.append("wall \(look.wallMatches) of \(look.wallDetails) details")
+        if session.mode == .surface, session.isPlaced {
+            lines.append("surface \(look.wallMatches) of \(look.wallDetails) details")
         }
         lines.append("picture \(details.pictureState)")
         if session.mode == .paper {

@@ -118,10 +118,10 @@ func testDrawing() throws {
     let restored = try studio.color(x: 0.3, y: 0.7)
     check(restored.x > 180, "mask: removing it shows everything again, \(restored)")
 
-    // Small patches come and go all the time on a phone.
-    for i in 0..<60 {
+    // A moving hand changes the mask with every camera picture.
+    for i in 0..<1200 {
         picture.applyMask(i % 2 == 0 ? halfMask(coversTop: i % 4 == 0) : nil)
-        if i % 20 == 19 {
+        if i % 400 == 399 {
             let color = try studio.color(x: 0.3, y: 0.3)
             check(color.x > 180, "mask: the picture shows after \(i + 1) changes, \(color)")
         }

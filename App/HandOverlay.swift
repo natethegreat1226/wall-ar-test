@@ -1,7 +1,7 @@
 import QuartzCore
 import UIKit
 
-/// The red mask in the developer view. It shows where the app sees a hand.
+/// The coloured mask in the developer view. It shows where the app sees a hand.
 ///
 /// It lies on top of the camera view instead of in the 3D scene, because
 /// everything in the scene disappears behind a hand.
@@ -16,15 +16,18 @@ final class HandOverlay {
         layer.isHidden = true
     }
 
-    /// Red squares were found by Apple, orange ones by our own mask.
-    func show(apple: [Bool]?, ours: [Bool]?) {
+    /// Red is a hand, orange its pen, and blue a shadow that Apple's detection
+    /// took for a hand.
+    func show(hand: [Bool]?, pen: [Bool]?, shadow: [Bool]?) {
         var pixels: [UInt8] = []
         pixels.reserveCapacity(HandMask.columns * HandMask.rows * 4)
         for square in 0..<(HandMask.columns * HandMask.rows) {
-            if apple?[square] == true {
+            if pen?[square] == true {
+                pixels += [255, 160, 0, 255]
+            } else if hand?[square] == true {
                 pixels += [255, 30, 30, 255]
-            } else if ours?[square] == true {
-                pixels += [255, 140, 0, 255]
+            } else if shadow?[square] == true {
+                pixels += [0, 90, 255, 255]
             } else {
                 pixels += [0, 0, 0, 0]
             }

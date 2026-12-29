@@ -219,4 +219,96 @@ let softMask = MaskPicture(isCovered: rightQuarter, pageWidth: 0.2, pageHeight: 
 let softRow = softMask.pixels[(softMask.height / 2 * MaskPicture.width)..<((softMask.height / 2 + 1) * MaskPicture.width)]
 check(softRow.filter { $0 > 5 && $0 < 250 }.count >= 3, "mask: the edge fades")
 
+// The hand with its pen. Seen straight from above, 0.5 mm in every pixel.
+struct Paint { var y: UInt8; var blue: UInt8; var red: UInt8 }
+let bare = Paint(y: 180, blue: 120, red: 134)
+let skin = Paint(y: 120, blue: 108, red: 156)
+let shade = Paint(y: 95, blue: 122, red: 133)
+let penBlue = Paint(y: 50, blue: 150, red: 118)
+/// Paints a page of 21.6 x 28.8 cm. The place is given in centimetres from its top left corner.
+func handLook(_ mask: inout HandAndPen, time: Double, people: (Float, Float) -> Bool, paint: (Float, Float) -> Paint) {
+    let (width, height) = (432, 576)
+    var gray = [UInt8](repeating: 0, count: width * height)
+    var colors = [UInt8](repeating: 128, count: width * height / 2)
+    for y in 0..<height {
+        for x in 0..<width {
+            let color = paint(Float(x) / 20, Float(y) / 20)
+            gray[y * width + x] = color.y
+            if y % 2 == 0, x % 2 == 0 {
+                colors[y / 2 * width + x] = color.blue
+                colors[y / 2 * width + x + 1] = color.red
+            }
+        }
+    }
+    let page = Page(pose: PicturePose(center: .zero, right: Vector(1, 0, 0), up: Vector(0, 1, 0), normal: Vector(0, 0, 1)),
+                    width: 0.216, height: 0.288)
+    let camera = CameraView(position: Vector(0, 0, 0.5), right: Vector(1, 0, 0), down: Vector(0, -1, 0), forward: Vector(0, 0, -1),
+                            focalLength: Pixel(1000, 1000), opticalCenter: Pixel(216, 288))
+    let squares = (0..<HandMask.rows * HandMask.columns).map {
+        people((Float($0 % HandMask.columns) + 0.5) / 5, (Float($0 / HandMask.columns) + 0.5) / 5)
+    }
+    gray.withUnsafeBufferPointer { grayBytes in
+        colors.withUnsafeBufferPointer { colorBytes in
+            let image = ColorImage(gray: GrayImage(pixels: grayBytes.baseAddress!, width: width, height: height, bytesPerRow: width),
+                                   colors: colorBytes.baseAddress!, colorBytesPerRow: width)
+            mask.update(page: page, image: image, camera: camera, people: squares, time: time)
+        }
+    }
+}
+func isIn(_ mask: [Bool], _ x: Float, _ y: Float) -> Bool { mask[Int(y * 5) * HandMask.columns + Int(x * 5)] }
+func isHand(_ x: Float, _ y: Float) -> Bool { x > 12 && y > 12 && y < 20 }
+/// Apple's detection also takes 1 cm of shadow around the hand.
+func isSeen(_ x: Float, _ y: Float) -> Bool { x > 11 && y > 11 && y < 21 }
+/// A pen in the hand, a drawn line, and a ruler that lies elsewhere.
+func scene(_ x: Float, _ y: Float) -> Paint {
+    if x > 8, x < 12.5, abs(y - 16) < 0.4 { return penBlue }
+    if isHand(x, y) { return skin }
+    if isSeen(x, y) { return shade }
+    if x < 11, abs(y - 18) < 0.04 { return penBlue }
+    if x < 3, y < 6 { return penBlue }
+    return bare
+}
+var handMask = HandAndPen()
+for i in 0..<20 { handLook(&handMask, time: Double(i) / 30, people: { _, _ in false }, paint: { _, _ in bare }) }
+handLook(&handMask, time: 0.7, people: { _, _ in false }, paint: scene)
+check(!handMask.isCovered.contains(true), "hand: nothing is hidden while Apple sees no hand")
+handLook(&handMask, time: 0.73, people: isSeen, paint: scene)
+check(isIn(handMask.isCovered, 16, 16), "hand: it's in the mask")
+check(isIn(handMask.isCovered, 9, 16) && isIn(handMask.isAdded, 9, 16), "hand: its pen is in the mask")
+check(!isIn(handMask.isCovered, 16, 11.5) && isIn(handMask.isShadow, 16, 11.5), "hand: its shadow isn't")
+check(!isIn(handMask.isCovered, 1, 3), "hand: a ruler that doesn't touch it isn't")
+check(!isIn(handMask.isCovered, 5, 18), "hand: a drawn line isn't")
+handLook(&handMask, time: 0.8, people: { _, _ in false }, paint: scene)
+check(isIn(handMask.isCovered, 9, 16), "hand: the mask stays when Apple misses a picture")
+for i in 0..<10 { handLook(&handMask, time: 0.85 + Double(i) / 30, people: { _, _ in false }, paint: scene) }
+check(!handMask.isCovered.contains(true), "hand: the mask is gone soon after the hand")
+handLook(&handMask, time: 1.2, people: isSeen, paint: scene)
+check(isIn(handMask.isCovered, 9, 16), "hand: a pen isn't learned in a moment without a hand")
+// Wood in the colour of skin: then Apple's hand stays as it is.
+handMask = HandAndPen()
+let wood = Paint(y: 130, blue: 109, red: 155)
+for i in 0..<20 { handLook(&handMask, time: Double(i) / 30, people: { _, _ in false }, paint: { _, _ in wood }) }
+handLook(&handMask, time: 1, people: isSeen) { x, y in isHand(x, y) ? skin : wood }
+check(zip(handMask.isCovered, (0..<HandMask.rows * HandMask.columns).map {
+    isSeen((Float($0 % HandMask.columns) + 0.5) / 5, (Float($0 / HandMask.columns) + 0.5) / 5)
+}).allSatisfy { $0 == $1 }, "hand: on wood like skin, Apple's hand is kept whole")
+
+// Apple's hand in a test clip.
+let someSquares = (0..<HandMask.rows * HandMask.columns).map { $0 % 7 == 0 || $0 % 11 == 3 }
+check(TestClip.unpacked(TestClip.packed(someSquares), count: someSquares.count) == someSquares, "clip: the hand comes out as it went in")
+
+// Reports stay when the app is closed.
+let reportFolder = FileManager.default.temporaryDirectory.appendingPathComponent("reports-\(UUID())")
+let firstStart = Date(timeIntervalSince1970: 1_000_000.4)
+var keeper = ReportKeeper(folder: reportFolder)
+keeper.keep(startedAt: firstStart, length: 5, isLast: true) { Data("short".utf8) }
+keeper.keep(startedAt: firstStart, length: 25, isLast: true) { Data("one".utf8) }
+keeper.keep(startedAt: firstStart, length: 600, isLast: true) { Data("two".utf8) }
+check(keeper.earlier.isEmpty, "reports: the running one isn't an earlier one")
+keeper = ReportKeeper(folder: reportFolder) // The app was closed.
+check(keeper.earlier.count == 1 && (try? Data(contentsOf: keeper.earlier[0].file)) == Data("two".utf8), "reports: the last state is kept")
+for i in 1...7 { keeper.keep(startedAt: firstStart + Double(i) * 1000, length: 30, isLast: true) { Data("x".utf8) } }
+check(ReportKeeper(folder: reportFolder).earlier.count == ReportKeeper.mostReports, "reports: only the latest are kept")
+try? FileManager.default.removeItem(at: reportFolder)
+
 exit(failures == 0 ? 0 : 1)
