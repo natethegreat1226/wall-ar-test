@@ -107,6 +107,8 @@ final class PictureSession: ObservableObject {
 
     private let arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
     private let board: SceneBoard
+    /// Moves the picture smoothly to where the page is.
+    private var glide = Glide()
     private let surfaceFinder: SurfaceFinder
     private let touches = TouchHandler()
     private let mapKeeper = MapKeeper()
@@ -807,6 +809,7 @@ final class PictureSession: ObservableObject {
         if !board.isPlaced {
             let number = sceneNumber
             board.place(at: page.pose)
+            glide.reset()
             await pageWorker.makePageTheOrigin()
             guard number == sceneNumber else { return } // Cleared in the meantime.
             look = newLook
@@ -820,7 +823,6 @@ final class PictureSession: ObservableObject {
         look = newLook
         publishLook()
         showHands()
-        board.transform = simd_float4x4(page.pose)
         if showsDeveloperMarks {
             board.edgeMarks.update(page: page, sides: newLook.sides)
         }
@@ -831,6 +833,13 @@ final class PictureSession: ObservableObject {
         }
         updateScan(from: old.scan, page: page)
         logChanges(from: old, to: newLook, page: page)
+    }
+
+    /// Brings the picture closer to where the page is. Every frame does a part.
+    private func glidePicture(_ frame: ARFrame) {
+        guard mode == .paper, board.isPlaced, let page = look.page else { return }
+        let reach = (page.width * page.width + page.height * page.height).squareRoot() / 2
+        board.transform = simd_float4x4(glide.next(towards: page.pose, reach: reach, time: frame.timestamp))
     }
 
     private func showHands() {
@@ -1212,6 +1221,7 @@ final class PictureSession: ObservableObject {
                 lastWatchedFrame = frame.timestamp
                 startLook(frame)
                 startPenLook(frame)
+                glidePicture(frame)
                 record(frame)
                 updateHandOverlay(frame)
                 updateScanPhone(frame)

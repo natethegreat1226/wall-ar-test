@@ -23,6 +23,8 @@ struct EdgeFinder {
         var lastingPoints = 0
         /// The typical step in brightness from the paper to the table.
         var step: Float = 0
+        /// Every clear step to the table that was seen, also beside the line.
+        var steps: [(place: Int, pixel: Pixel)] = []
 
         /// Most of it is a thin line, so it could be printed on the paper.
         var isThinLine: Bool { lastingPoints * 2 < points.count }
@@ -72,7 +74,8 @@ struct EdgeFinder {
         of page: Page,
         in image: GrayImage,
         camera: CameraView,
-        searchDistance: Float
+        searchDistance: Float,
+        outline: PageOutlineShape? = nil
     ) -> [Side] {
         let corners = page.corners.compactMap(camera.pixel)
         guard corners.count == 4 else { return [] }
@@ -90,6 +93,7 @@ struct EdgeFinder {
                 pageMiddle: middle,
                 reach: reach,
                 padHeight: Self.highestPad * pixelsPerMetre,
+                bends: outline?.offsets[index].map { $0 * pixelsPerMetre },
                 image: image
             )
         }
@@ -102,6 +106,7 @@ struct EdgeFinder {
         pageMiddle: Pixel,
         reach: Float,
         padHeight: Float,
+        bends: [Float]?,
         image: GrayImage
     ) -> Side {
         var side = Side(index: index)
@@ -122,8 +127,10 @@ struct EdgeFinder {
 
         var candidates: [Candidate] = []
         for place in 0..<Self.placesPerSide {
+            // A curled sheet isn't straight, so look where its edge was before.
+            let bend = outward * (bends?[place] ?? 0)
             let steps = findSteps(
-                at: position(of: place),
+                at: position(of: place) + bend,
                 direction: direction,
                 outward: outward,
                 reach: reach,
@@ -132,6 +139,7 @@ struct EdgeFinder {
             guard let steps else { continue }
 
             side.isVisible[place] = false
+            for step in steps where step.lasts { side.steps.append((place, position(of: place) + bend + outward * step.offset)) }
             candidates += steps.map { Candidate(place: place, offset: $0.offset, weight: $0.weight, lasts: $0.lasts, drop: $0.drop) }
         }
 

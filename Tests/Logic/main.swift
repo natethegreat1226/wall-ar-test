@@ -1,6 +1,6 @@
 // Checks the parts that don't need an iPhone: the placing maths and the report.
 // Run from the repository folder:
-//   swiftc App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageTracker,HandMask,PictureLayout,TestReport}.swift Tests/Logic/main.swift -o /tmp/logic && /tmp/logic
+//   swiftc App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageOutlineShape,PageTracker,HandMask,PictureLayout,TestReport}.swift Tests/Logic/main.swift -o /tmp/logic && /tmp/logic
 
 import Foundation
 
@@ -359,15 +359,19 @@ check(emptyHand.cover.filter { $0 > 0.4 }.count < 30, "pen: next to nothing is h
 // A black pen with a tip of grey metal. Neither has a colour of its own.
 let black = Paint(y: 20, blue: 128, red: 128)
 let metal = Paint(y: 120, blue: 128, red: 128)
-for (name, people) in [("around it", isSeen), ("and on it", isHand)] {
-    var finder = learned()
-    for i in 0..<5 {
-        handLook(&finder, time: 0.7 + Double(i) / 30, people: people) { x, y in scene(x, y, pen: x < 12 ? metal : black) }
+// In bright light, black plastic is dark grey.
+let darkGrey = Paint(y: 62, blue: 128, red: 128)
+for (kind, black) in [("black", black), ("black, brightly lit", darkGrey)] {
+    for (name, people) in [("around it", isSeen), ("and on it", isHand)] {
+        var finder = learned()
+        for i in 0..<5 {
+            handLook(&finder, time: 0.7 + Double(i) / 30, people: people) { x, y in scene(x, y, pen: x < 12 ? metal : black) }
+        }
+        func isHidden(_ x: Float, _ y: Float) -> Bool { finder.cover[Int(y * 5) * HandMask.columns + Int(x * 5)] > 0.4 }
+        check(isHidden(10, 17.6) && isHidden(11.5, 16.8), "pen: a grey tip is hidden, with Apple's hand \(name), \(kind)")
+        check(isHidden(17, 14.3), "pen: a black barrel is hidden, with Apple's hand \(name), \(kind)")
+        check(!isHidden(8, 18.3) && !isHidden(11.5, 14), "pen: paper and shadow beside a black pen aren't, with Apple's hand \(name), \(kind)")
     }
-    func isHidden(_ x: Float, _ y: Float) -> Bool { finder.cover[Int(y * 5) * HandMask.columns + Int(x * 5)] > 0.4 }
-    check(isHidden(10, 17.6) && isHidden(11.5, 16.8), "pen: a grey tip is hidden, with Apple's hand \(name)")
-    check(isHidden(17, 14.3), "pen: a black barrel is hidden, with Apple's hand \(name)")
-    check(!isHidden(8, 18.3) && !isHidden(11.5, 14), "pen: paper and shadow beside a black pen aren't, with Apple's hand \(name)")
 }
 // Apple's detection leaves out the fingers that hold the pen.
 var missedFinger = learned()
@@ -407,6 +411,22 @@ check(viewZoom == ViewZoom(), "zoom: back to normal")
 // Apple's hand in a test clip.
 let someSquares = (0..<HandMask.rows * HandMask.columns).map { $0 % 7 == 0 || $0 % 11 == 3 }
 check(TestClip.unpacked(TestClip.packed(someSquares), count: someSquares.count) == someSquares, "clip: the hand comes out as it went in")
+
+// The picture glides to the page's place: gently when it's near, at once when it's far.
+let flatPose = PicturePose(center: .zero, right: Vector(1, 0, 0), up: Vector(0, 1, 0), normal: Vector(0, 0, 1))
+func glided(from distance: Float, frames: Int) -> [Float] {
+    var glide = Glide()
+    _ = glide.next(towards: flatPose, reach: 0.18, time: 0)
+    var target = flatPose
+    target.center.x = distance
+    return (1...frames).map { glide.next(towards: target, reach: 0.18, time: Double($0) / 30).center.x / distance }
+}
+check(glided(from: 0.001, frames: 1)[0] < 0.25, "glide: a tiny correction starts gently")
+check(glided(from: 0.001, frames: 30)[29] > 0.98, "glide: and arrives")
+check(glided(from: 0.02, frames: 1)[0] > 0.95, "glide: a pushed page is followed at once")
+check(zip(glided(from: 0.006, frames: 20), glided(from: 0.006, frames: 20).dropFirst()).allSatisfy { $0 <= $1 && $1 <= 1.0001 }, "glide: never too far and never back")
+let shares = stride(from: Float(0.0005), to: 0.012, by: 0.0005).map { glided(from: $0, frames: 1)[0] }
+check(zip(shares, shares.dropFirst()).allSatisfy { $1 >= $0 && $1 - $0 < 0.1 }, "glide: no hard limit between slow and fast")
 
 // Reports stay when the app is closed.
 let reportFolder = FileManager.default.temporaryDirectory.appendingPathComponent("reports-\(UUID())")

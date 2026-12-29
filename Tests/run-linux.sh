@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs all tests that work without a Mac. Needs the Swift compiler.
 cd "$(dirname "$0")/.."
-core=$(echo App/{PictureGeometry,FlatMap,CameraView,Page,EdgeFinder,PageSolver,Steadier,PageSearch,PageFitter,PageScan,PageTracker,WallTracker,HandMask,PenFinder,ReportKeeper,ViewZoom,PictureLayout,TestReport,TestClip,Coach,LostRoom,TableGuess}.swift)
+core=$(echo App/{PictureGeometry,FlatMap,CameraView,Page,EdgeFinder,PageSolver,PageOutlineShape,Glide,Steadier,PageSearch,PageFitter,PageScan,PageTracker,WallTracker,HandMask,PenFinder,ReportKeeper,ViewZoom,PictureLayout,TestReport,TestClip,Coach,LostRoom,TableGuess}.swift)
 folder=$(mktemp -d)
 swiftc -O -swift-version 5 $core Tests/Logic/main.swift -o "$folder/logic" && "$folder/logic" &
 swiftc -O -swift-version 5 $core Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o "$folder/page" && "$folder/page" &

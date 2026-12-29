@@ -107,6 +107,9 @@ struct PenFinder {
         /// A black pen stays black, but a dark gap between fingers glows red:
         /// the most redness, as a share of the way from the page to the skin.
         static let redOfBlack: Float = 0.4
+        /// In bright light a black pen is dark grey, but then it has hardly any red.
+        static let blackInLight: Float = 0.36
+        static let redOfBlackInLight: Float = 0.3
         /// With this much colour, it's surely a pen.
         static let clearColor: Float = 0.3
         /// Seconds until something new that lies still belongs to the page. A
@@ -192,8 +195,8 @@ struct PenFinder {
         let darkestNear = Self.spread(Self.spread(Self.spread(everywhere.map { $0?.brightness ?? 0 }, min), min), min)
         for i in 0..<Self.count where distance[i] <= furthest {
             guard let tone = tones[i], let page = everywhere[i] else { continue }
-            if let hand, darkestNear[i] > 60, tone.brightness < Limits.black * page.brightness,
-               tone.red - page.red < Limits.redOfBlack * (hand.red - page.red), tone.colorDistance(to: page) < 0.2 {
+            if let hand, darkestNear[i] > 60, tone.colorDistance(to: page) < 0.2,
+               Self.isBlack(tone, on: page, hand: hand) {
                 isBlack[i] = true
                 isCandidate[i] = true
                 clearness[i] = 1
@@ -337,7 +340,17 @@ struct PenFinder {
     private func lineOfPen(
         _ strength: [Float], distance: [Int], size: (width: Float, height: Float), remembered: SIMD2<Float>?
     ) -> (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float, isSure: Bool)? {
+        // Of a black pen only the black counts, not the shade in the palm behind it.
+        let black = strength.indices.filter { isBlack[$0] && distance[$0] < 25 }
+        if black.count > 40,
+           let line = lineOfPen(through: black, distance: distance, size: size, remembered: nil) { return line }
         let strong = strength.indices.filter { strength[$0] > 0.7 && clearness[$0] > 0.5 && distance[$0] < 25 }
+        return lineOfPen(through: strong, distance: distance, size: size, remembered: remembered)
+    }
+
+    private func lineOfPen(
+        through strong: [Int], distance: [Int], size: (width: Float, height: Float), remembered: SIMD2<Float>?
+    ) -> (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float, isSure: Bool)? {
         // The longest part gives the direction. Other dark or coloured things
         // near a hand, such as the table at the page's edge, would bend the line.
         var best: (score: Float, line: (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float))?
@@ -495,6 +508,15 @@ struct PenFinder {
         }
         // A red pen is far redder.
         return size < 2.2 * skinSize && (change * skin).sum() > 0.8 * size * skinSize
+    }
+
+    /// Black plastic isn't quite black in bright light. The gaps between fingers
+    /// can be as dark, but the skin around makes them red.
+    private static func isBlack(_ tone: HandMask.Tone, on page: HandMask.Tone, hand: HandMask.Tone) -> Bool {
+        let share = tone.brightness / max(8, page.brightness)
+        let redness = (tone.red - page.red) / max(0.05, hand.red - page.red)
+        return share < Limits.black && redness < Limits.redOfBlack
+            || share < Limits.blackInLight && redness < Limits.redOfBlackInLight
     }
 
     /// Surely a finger, and not a shadow that's lit by one.

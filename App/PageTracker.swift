@@ -53,6 +53,8 @@ struct PageTracker {
     private var heightProposal: Proposal?
 
     private var steadier = Steadier()
+    /// How the paper is curled.
+    private var outline = PageOutlineShape()
 
     /// Print and lines on the paper. They keep the picture still while a hand
     /// or its shadow changes how the edges look. On blank paper there are none.
@@ -482,10 +484,12 @@ struct PageTracker {
         // A pushed paper goes on moving, or it has stopped. Lines on the table can
         // look like edges in one of the two places, so the clearer one counts.
         var start = page
-        sides = finder.findSides(of: page, in: image, camera: camera, searchDistance: PageFitter.search)
+        if isMeasured { outline.adapt(to: page, camera: camera) }
+        let shape = isMeasured ? outline : nil
+        sides = finder.findSides(of: page, in: image, camera: camera, searchDistance: PageFitter.search, outline: shape)
         if time < movingUntil {
             let guess = expected(page, at: time)
-            let ahead = finder.findSides(of: guess, in: image, camera: camera, searchDistance: PageFitter.search)
+            let ahead = finder.findSides(of: guess, in: image, camera: camera, searchDistance: PageFitter.search, outline: shape)
             if ahead.map(\.points.count).reduce(0, +) >= visiblePoints {
                 start = guess
                 sides = ahead
@@ -552,6 +556,7 @@ struct PageTracker {
             return
         }
         lastSeen = time
+        if isMeasured, usedSides >= 3, lastShift < Limits.smallShift / 2 { outline.learn(sides, of: solution.page, camera: camera) }
         if lastShift < Limits.smallShift {
             // Close to the limit, looks can fall on both sides of it.
             if lastShift < Limits.smallShift * 0.75 { nearbyProposal = nil }
@@ -602,6 +607,7 @@ struct PageTracker {
         }
         mismatch = solution.mismatch
         lastShift = solution.page.largestCornerDistance(to: page)
+        if lastShift < Limits.smallShift / 2 { outline.learn(sides, of: solution.page, camera: camera) }
         correct(
             page, towards: solution.page,
             share: isTouched ? Limits.edgesNextToHand : Limits.edgesNextToMarks,
@@ -822,6 +828,7 @@ struct PageTracker {
         else { return }
 
         self.page = measured
+        outline = PageOutlineShape()
         marks = nil // They lie on the paper as it was measured before.
         steadier = Steadier()
         isMeasured = true

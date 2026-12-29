@@ -1,7 +1,7 @@
 // Draws a page in a make-believe room, films it from different places, and
 // checks that PageTracker finds it, measures it and follows it.
 // Run from the repository folder:
-//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,Steadier,PageSearch,PageFitter,PageScan,PageTracker}.swift Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o /tmp/page && /tmp/page
+//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageOutlineShape,Steadier,PageSearch,PageFitter,PageScan,PageTracker}.swift Tests/MakeBelieveRoom.swift Tests/Page/main.swift -o /tmp/page && /tmp/page
 
 import Foundation
 

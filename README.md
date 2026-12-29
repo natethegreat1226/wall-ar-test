@@ -128,6 +128,8 @@ the hand, and orange the pen.
 | `PageTracker` | Measures and follows the page |
 | `WallTracker` | Keeps the picture in place with details of the wall, or with print and lines on the paper |
 | `Steadier` | Turns many small measurements into calm corrections |
+| `PageOutlineShape` | Remembers how the paper's edges are curled |
+| `Glide` | Moves the shown picture smoothly to the page's place |
 | `EdgeFinder`, `PageSolver` | Find the paper's edges, and fit a page to them |
 | `PageFitter`, `PageScan` | Compare the page with a picture, and collect views from all sides to measure it |
 | `ScanGuide`, `PageOutline` | The drawing that shows where to hold the phone, and the frame around the page |
