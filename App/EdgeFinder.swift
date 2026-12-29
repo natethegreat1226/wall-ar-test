@@ -18,6 +18,14 @@ struct EdgeFinder {
         /// For all 40 places: does the edge show there? Nil is outside the picture.
         var isVisible: [Bool?] = Array(repeating: nil, count: placesPerSide)
 
+        /// How many of the points have the table behind them. Behind a printed
+        /// line comes paper again.
+        var lastingPoints = 0
+        /// The typical step in brightness from the paper to the table.
+        var step: Float = 0
+
+        /// Most of it is a thin line, so it could be printed on the paper.
+        var isThinLine: Bool { lastingPoints * 2 < points.count }
         /// Enough to trust this side.
         var isGood: Bool { points.count >= 12 }
         /// Almost all of it can be seen.
@@ -36,6 +44,8 @@ struct EdgeFinder {
     private var smallestStep: Float { isSensitive ? 3 : 6 }
     /// How far behind a step to look for paper again, in pixels.
     private static let farBehind = 9
+    /// How far behind a step a blurred line can end, in pixels.
+    private static let widestLine = 20
     /// How far a point may be from the line, in pixels.
     private let lineTolerance: Float = 1.8
 
@@ -53,6 +63,8 @@ struct EdgeFinder {
         var weight: Float
         /// It stays darker behind the step, which a printed line doesn't.
         var lasts: Bool
+        /// The step in brightness.
+        var drop: Float
     }
 
     /// - Parameter searchDistance: how far from the expected edge to look, in metres.
@@ -120,10 +132,13 @@ struct EdgeFinder {
             guard let steps else { continue }
 
             side.isVisible[place] = false
-            candidates += steps.map { Candidate(place: place, offset: $0.offset, weight: $0.weight, lasts: $0.lasts) }
+            candidates += steps.map { Candidate(place: place, offset: $0.offset, weight: $0.weight, lasts: $0.lasts, drop: $0.drop) }
         }
 
-        for candidate in pointsOnBestLine(candidates, reach: reach, padHeight: padHeight) {
+        let line = pointsOnBestLine(candidates, reach: reach, padHeight: padHeight)
+        side.lastingPoints = line.lazy.filter(\.lasts).count
+        if !line.isEmpty { side.step = line.map(\.drop).sorted()[line.count / 2] }
+        for candidate in line {
             side.isVisible[candidate.place] = true
             side.points.append(position(of: candidate.place) + outward * candidate.offset)
         }
@@ -138,7 +153,7 @@ struct EdgeFinder {
         outward: Pixel,
         reach: Float,
         image: GrayImage
-    ) -> [(offset: Float, weight: Float, lasts: Bool)]? {
+    ) -> [(offset: Float, weight: Float, lasts: Bool, drop: Float)]? {
         // The strip is a bit longer than the search, to see what comes behind a
         // step at its end.
         let margin = Self.farBehind
@@ -167,7 +182,7 @@ struct EdgeFinder {
             drops[i] = (inside - outside) / 3
         }
 
-        var steps: [(offset: Float, weight: Float, lasts: Bool)] = []
+        var steps: [(offset: Float, weight: Float, lasts: Bool, drop: Float)] = []
         for i in (margin + 3)..<(count - margin - 3) {
             let isDrop = drops[i] >= smallestStep && drops[i] >= drops[i - 1] && drops[i] > drops[i + 1]
             let isRise = isSensitive && drops[i] <= -smallestStep
@@ -184,7 +199,8 @@ struct EdgeFinder {
             steps.append((
                 offset: Float(i - Int(reach) - margin) + min(0.5, max(-0.5, shift)),
                 weight: weight * (lasts ? 1 : thinLineWeight),
-                lasts: lasts
+                lasts: lasts,
+                drop: abs(drops[i])
             ))
         }
         return Array(steps.sorted { $0.weight > $1.weight }.prefix(3))
@@ -199,11 +215,13 @@ struct EdgeFinder {
         let outside = brightness[(step + near)...(step + far)].reduce(0, +)
         let lastingDrop = (inside - outside) / Float(far - near + 1)
         guard lastingDrop > max(2.5, 0.2 * drop) else { return false }
-        guard isSensitive else { return true }
 
-        // Print can be wider than that. Then the paper's margin comes after it.
+        // Print can be wider than that, above all in a blurred picture. Then the
+        // paper's margin comes after it. On a table with bright spots, only the
+        // next few millimetres can tell.
         let paper = inside / Float(far - near + 1)
-        let asBright = brightness[(step + 3)...].filter { $0 > paper - 0.3 * drop }
+        let end = isSensitive ? brightness.count : min(brightness.count, step + Self.widestLine)
+        let asBright = brightness[(step + 3)..<end].filter { $0 > paper - 0.3 * drop }
         return asBright.count < 4
     }
 

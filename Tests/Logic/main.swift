@@ -120,6 +120,57 @@ check(lostRoom.update(isLost: false, work: .wall, time: 8) == .wait, "lost room:
 check(lostRoom.update(isLost: true, work: .wall, time: 9) == .wait, "lost room: the time starts again")
 check(lostRoom.update(isLost: true, work: .wall, time: 20) == .ask, "lost room: a picture on a wall isn't given up")
 
+// A table that ARKit doesn't know yet, worked out from the paper's corners.
+var guessSeed: UInt64 = 5
+func roughly(_ page: Page, _ camera: CameraView) -> [Pixel] {
+    page.corners.compactMap { camera.pixel(of: $0) }.map { pixel in
+        func error() -> Float {
+            guessSeed = guessSeed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Float(guessSeed >> 40) / Float(1 << 24) * 8 - 4 // Vision is about 4 pixels off.
+        }
+        return pixel + Pixel(error(), error())
+    }
+}
+func phone(_ x: Float, _ y: Float, _ z: Float) -> CameraView {
+    let forward = normalized(-Vector(x, y, z))
+    let right = normalized(cross(forward, Vector(0, 1, 0)))
+    return CameraView(
+        position: Vector(x, y, z), right: right, down: cross(forward, right), forward: forward,
+        focalLength: Pixel(1450, 1450), opticalCenter: Pixel(960, 720)
+    )
+}
+for (name, width, height, isStandard) in [
+    ("Letter", 0.2159, 0.2794, true), ("A4", 0.21, 0.297, true), ("A5", 0.148, 0.21, true), ("notebook", 0.17, 0.235, false),
+] as [(String, Float, Float, Bool)] {
+    let sheet = Page(
+        pose: PicturePose(center: .zero, right: Vector(1, 0, 0), up: Vector(0, 0, -1), normal: Vector(0, 1, 0)),
+        width: width, height: height
+    )
+    var worst: Float = 0
+    var firstAnswer = 0
+    for start in 0..<20 {
+        var guess = TableGuess()
+        for i in 0..<30 {
+            let camera = phone(0.05 + 0.01 * Float(i), 0.4 + 0.01 * Float(start), 0.2)
+            if let table = guess.table(under: [roughly(sheet, camera)], camera: camera, time: Double(i) * 0.1) {
+                worst = max(worst, abs(table.center.y))
+                firstAnswer = max(firstAnswer, i)
+                break
+            }
+        }
+    }
+    print("  table guess, \(name): at most \(worst * 1000) mm off, after \(firstAnswer) cm")
+    check(worst < (isStandard ? 0.02 : 0.05) && firstAnswer > 0, "table guess: a phone that moves, \(name)")
+}
+let sheetOnTable = Page(
+    pose: PicturePose(center: .zero, right: Vector(1, 0, 0), up: Vector(0, 0, -1), normal: Vector(0, 1, 0)),
+    width: 0.21, height: 0.297
+)
+let standing = phone(0, 0.4, 0.25)
+var standGuess = TableGuess()
+check(standGuess.table(under: [roughly(sheetOnTable, standing)], camera: standing, time: 0) == nil, "table guess: one look isn't enough")
+check(abs(standGuess.table(under: [roughly(sheetOnTable, standing)], camera: standing, time: 2)?.center.y ?? 1) < 0.02, "table guess: a phone on a stand sees A4")
+
 // Moving a page many times must not stretch it. It once did, on a real phone.
 var movedPose = wall
 var mark = wall

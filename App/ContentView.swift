@@ -166,7 +166,7 @@ struct ContentView: View {
             }
             return "On the page. Its size is a guess. Move around it to measure it."
         }
-        if session.target == .nothing {
+        if session.target == .nothing, !session.isFindingPage {
             return "Aim at the table and move the phone slowly to the side."
         }
         return session.isFindingPage

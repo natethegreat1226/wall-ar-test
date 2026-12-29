@@ -12,6 +12,8 @@ struct PageFitter {
 
         /// The edge points that agree, of 160.
         var points: Int { sides.map(\.points.count).reduce(0, +) }
+        /// The share of the edge inside the picture that shows.
+        var share: Float { Float(points) / Float(max(1, sides.map(\.placesInView).reduce(0, +))) }
         var clearSides: Int { sides.filter(\.isClear).count }
         /// All around the page there is an edge where one should be. A sheet of
         /// another size has its edge somewhere else on one side.
@@ -48,10 +50,14 @@ struct PageFitter {
     }
 
     /// Looks for the known sheet on the whole table.
-    func search(for page: Page, image: GrayImage, camera: CameraView) -> Sighting? {
-        PageSearch().findPlaces(for: page, in: image, camera: camera)
+    func search(for page: Page, contrast: Float? = nil, image: GrayImage, camera: CameraView) -> Sighting? {
+        let found = PageSearch(contrast: contrast).findPlaces(for: page, in: image, camera: camera)
             .compactMap { sighting(of: $0, image: image, camera: camera, freedom: .place) }
-            .max { $0.points < $1.points }
+        guard let best = found.max(by: { $0.points < $1.points }) else { return nil }
+        // Of two sheets that show about as well, the nearer one is more likely ours.
+        return found
+            .filter { $0.share >= best.share - 0.1 && $0.points * 3 >= best.points * 2 }
+            .min { length($0.page.pose.center - page.pose.center) < length($1.page.pose.center - page.pose.center) }
     }
 
     /// The page as each standard size that is about as large. Knowing the size,

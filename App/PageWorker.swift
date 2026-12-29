@@ -16,8 +16,8 @@ actor PageWorker {
         var people: CVPixelBuffer?
 
         enum Job {
-            /// Find a sheet of paper on this surface.
-            case find(on: PicturePose)
+            /// Find a sheet of paper on this table. Nil if ARKit doesn't know one yet.
+            case find(on: PicturePose?)
             /// Follow the sheet that was found.
             case follow
             /// Check that the board is still in place on the wall, and look for
@@ -51,6 +51,7 @@ actor PageWorker {
 
     private let detector = PageDetector()
     private var tracker = PageTracker()
+    private var tableGuess = TableGuess()
     private var wallTracker = WallTracker()
     private var handMask = HandMask()
     private var lastSearch: TimeInterval = 0
@@ -62,6 +63,7 @@ actor PageWorker {
 
     func reset() {
         tracker = PageTracker()
+        tableGuess = TableGuess()
         wallTracker = WallTracker()
         handMask = HandMask()
     }
@@ -89,8 +91,8 @@ actor PageWorker {
         withImage(of: input.picture) { image in
             var watched: Page?
             switch input.job {
-            case .find(let surface):
-                findPage(on: surface, input, image.gray)
+            case .find(let table):
+                findPage(on: table, input, image.gray)
             case .follow:
                 followPage(input, image.gray)
                 watched = tracker.page
@@ -129,9 +131,13 @@ actor PageWorker {
         return output
     }
 
-    private func findPage(on surface: PicturePose, _ input: Input, _ image: GrayImage) {
-        for corners in detector.findCorners(in: input.picture) {
-            if let rough = Page(cornerPixels: corners, camera: input.camera, surface: surface),
+    private func findPage(on table: PicturePose?, _ input: Input, _ image: GrayImage) {
+        let sheets = detector.findCorners(in: input.picture)
+        // In dim light, the paper can be seen long before ARKit knows the table.
+        let guess = tableGuess.table(under: sheets, camera: input.camera, time: input.time)
+        guard let table = table ?? guess else { return }
+        for corners in sheets {
+            if let rough = Page(cornerPixels: corners, camera: input.camera, surface: table),
                tracker.start(with: rough, image: image, camera: input.camera) {
                 handMask = HandMask()
                 return

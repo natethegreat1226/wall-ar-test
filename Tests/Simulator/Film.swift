@@ -15,19 +15,21 @@ struct Room {
     static let height = 1440
 
     let page: Page
+    /// More sheets of the same paper that lie around.
+    private(set) var otherPages: [Page] = []
     let paperName: String
     let print: Print
     let table: Table
-    let paperBrightness: Float
-    let tableBrightness: Float
+    private(set) var paperBrightness: Float
+    private(set) var tableBrightness: Float
     /// Light from one side: the share by which it changes over a metre.
     let slope: SIMD2<Float>
-    let noise: Float
-    let blur: Float
+    private(set) var noise: Float
+    private(set) var blur: Float
     let shadow: SIMD2<Float>
     let shadowDepth: Float
     let shadowSoftness: Float
-    let skin: Float
+    private(set) var skin: Float
     private var pixels = [UInt8](repeating: 0, count: Room.width * Room.height)
     private let noiseTable: [Float]
 
@@ -66,6 +68,26 @@ struct Room {
             width: paper.1, height: paper.2
         )
         noiseTable = (0..<65_536).map { _ in (dice.between(-1, 1) + dice.between(-1, 1)) }
+    }
+
+    /// Dim light: less contrast, and pictures that are blurred and smoothed. The
+    /// numbers are close to a real clip from a dark kitchen.
+    mutating func makeDim(dice: inout Dice) {
+        let light = dice.between(0.35, 0.8)
+        paperBrightness *= light
+        tableBrightness *= light
+        skin *= light
+        noise = dice.between(0.5, 2.5)
+        blur = dice.between(0.0006, 0.002)
+        for _ in 0..<Int(dice.between(0, 4)) {
+            let direction = Double(dice.between(0, 2 * .pi))
+            var other = page
+            other.pose = Shift(
+                right: Float(cos(direction)) * dice.between(0.3, 0.45), up: Float(sin(direction)) * dice.between(0.36, 0.5),
+                turn: dice.between(-0.3, 0.3)
+            ).applied(to: page.pose)
+            otherPages.append(other)
+        }
     }
 
     func withImage<T>(_ action: (GrayImage) -> T) -> T {
@@ -149,8 +171,9 @@ struct Room {
     }
 
     /// Takes a picture. Returns the share of the page that the hand covers.
+    /// `motion` is how far the page moves while the picture is taken, in metres.
     @discardableResult
-    mutating func film(_ camera: CameraView, page: Page, hand: Hand?, dice: inout Dice) -> Float {
+    mutating func film(_ camera: CameraView, page: Page, hand: Hand?, motion: Float = 0, dice: inout Dice) -> Float {
         // Rays change evenly from pixel to pixel, so the place on the table does
         // too, except for one division.
         let pose = page.pose
@@ -170,6 +193,13 @@ struct Room {
         let (homeRight, homeUp) = (dot(homeShift, home.right), dot(homeShift, home.up))
         var covered = 0, onPage = 0
         let turn = SIMD2(dot(pose.right, home.right), dot(pose.right, home.up))
+        let others = otherPages.map { other -> (place: SIMD2<Float>, right: SIMD2<Float>, up: SIMD2<Float>) in
+            func inRoom(_ v: Vector) -> SIMD2<Float> { SIMD2(dot(v, home.right), dot(v, home.up)) }
+            return (inRoom(other.pose.center - home.center), inRoom(other.pose.right), inRoom(other.pose.up))
+        }
+
+        // A thin line that moves becomes wide and pale.
+        let sharpness = blur / (blur + motion)
 
         var result = pixels
         result.withUnsafeMutableBufferPointer { out in
@@ -191,15 +221,23 @@ struct Room {
                     let roomY = homeUp + x * turn.y + y * turn.x
 
                     let inside = min(halfWidth - abs(x), halfHeight - abs(y))
-                    let paper = soft(inside, blur)
+                    let paper = soft(inside, blur + motion)
                     var value: Float = 0
-                    if paper > 0 { value += paper * paperBrightness * (1 - ink(x, y)) }
+                    if paper > 0 { value += paper * paperBrightness * (1 - ink(x, y) * sharpness) }
                     if paper < 1 {
                         // The paper throws a thin shadow.
                         let contact = 1 - 0.12 * soft(0.0012 + inside, 0.001)
-                        value += (1 - paper) * surface(roomX, roomY) * contact
+                        var below = surface(roomX, roomY)
+                        for other in others {
+                            let p = SIMD2(roomX, roomY) - other.place
+                            let (x, y) = ((p * other.right).sum(), (p * other.up).sum())
+                            let share = soft(min(halfWidth - abs(x), halfHeight - abs(y)), blur)
+                            if share > 0 { below += share * (paperBrightness * 0.97 * (1 - ink(x, y)) - below) }
+                        }
+                        value += (1 - paper) * below * contact
                     }
-                    if let hand {
+                    // The hand, the arm and their shadow are all below and right of the tip.
+                    if let hand, x - hand.tip.x > -0.06, y - hand.tip.y < 0.06 {
                         let dark = handDistance(x - shadow.x, y - shadow.y, hand)
                         value *= 1 - shadowDepth * soft(-dark, shadowSoftness)
                         let distance = handDistance(x, y, hand)

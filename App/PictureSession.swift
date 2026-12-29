@@ -573,7 +573,7 @@ final class PictureSession: ObservableObject {
     private func nextJob() -> PageWorker.Input.Job? {
         switch mode {
         case .paper where isFindingPage:
-            return findSurface().map { .find(on: $0.pose) }
+            return .find(on: findSurface()?.pose)
         case .paper where look.page != nil:
             return .follow
         case .wall where isPlaced:
