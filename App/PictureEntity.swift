@@ -15,24 +15,58 @@ final class PictureEntity {
     /// How often the mask changed, for the report.
     private(set) var maskChanges = 0
     private var size = SIMD2<Float>.zero
+    private var part: [SIMD2<Float>]?
     private var opacity: Float = 1
 
-    func show(_ image: CGImage, size newSize: SIMD2<Float>, opacity newOpacity: Float) {
+    /// - Parameter part: the corners of the part to show, measured from the
+    ///   picture's middle, counter-clockwise. Nil shows all of it.
+    func show(_ image: CGImage, size newSize: SIMD2<Float>, part newPart: [SIMD2<Float>]? = nil, opacity newOpacity: Float) {
         // Loading a picture is slow, so it's only done when the picture changes.
         if image !== shownImage {
             texture = try? TextureResource.generate(from: image, options: .init(semantic: .color))
             shownImage = image
         }
         opacity = newOpacity
-        if newSize != size || entity.model == nil {
+        if newSize != size || newPart != part || entity.model == nil {
             size = newSize
+            part = newPart
             entity.model = ModelComponent(
-                mesh: .generatePlane(width: size.x, height: size.y),
+                mesh: part.flatMap { Self.mesh(of: $0, size: size) } ?? .generatePlane(width: size.x, height: size.y),
                 materials: []
             )
         }
         updateMaterial()
     }
+
+    /// A flat shape that shows its part of the picture.
+    private static func mesh(of corners: [SIMD2<Float>], size: SIMD2<Float>) -> MeshResource? {
+        guard corners.count >= 3, size.x > 0, size.y > 0 else { return nil }
+        var shape = MeshDescriptor(name: "part of the picture")
+        shape.positions = MeshBuffer(corners.map { SIMD3<Float>($0.x, $0.y, 0) })
+        shape.normals = MeshBuffer(corners.map { _ in SIMD3<Float>(0, 0, 1) })
+        shape.textureCoordinates = MeshBuffer(corners.map { corner in
+            let up = corner.y / size.y + 0.5
+            return SIMD2<Float>(corner.x / size.x + 0.5, textureStartsBelow ? up : 1 - up)
+        })
+        // The shape has no dents, so triangles from its first corner fill it.
+        shape.primitives = .triangles((1..<(corners.count - 1)).flatMap { [0, UInt32($0), UInt32($0 + 1)] })
+        return try? MeshResource.generate(from: [shape])
+    }
+
+    /// Whether a texture's rows are counted from below. RealityKit's own plane
+    /// tells, so that a cut picture can't end up upside down.
+    private static let textureStartsBelow: Bool = {
+        for model in MeshResource.generatePlane(width: 1, height: 1).contents.models {
+            for part in model.parts {
+                let places = part.positions.elements
+                guard let textures = part.textureCoordinates?.elements,
+                      let top = places.indices.max(by: { places[$0].y < places[$1].y }), top < textures.count
+                else { continue }
+                return textures[top].y > 0.5
+            }
+        }
+        return true
+    }()
 
     /// Hides the parts of the picture that a hand is in front of. Nil shows it all.
     ///

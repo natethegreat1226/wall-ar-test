@@ -7,6 +7,7 @@
 // instead of eight seconds. Small errors that add up only show then.
 // --hard plays in dim light with other sheets on the table, longer pushes,
 // and looks away.
+// --fold folds a corner over, --lift bends one up.
 // Vision isn't simulated, so the app has one more way to find the page.
 
 import Foundation
@@ -21,6 +22,15 @@ let secondsOfDrawing = CommandLine.arguments.contains("--minutes") ? 120 : 8
 
 for number in first..<(first + count) {
     var session = Session(number: number, isHard: isHard)
+    if CommandLine.arguments.contains("--fold") || CommandLine.arguments.contains("--lift") {
+        var dice = Dice(state: UInt64(number) + 99)
+        session.cornerChange = Corner(side: SIMD2(dice.chance(0.5) ? 1 : -1, dice.chance(0.5) ? 1 : -1))
+        if CommandLine.arguments.contains("--fold") {
+            session.cornerChange?.folded = dice.between(0.02, 0.07)
+        } else {
+            session.cornerChange?.lifted = dice.between(-0.01, 0.01)
+        }
+    }
     let result = session.play(showsLooks: showsLooks)
     print(result.line)
     fflush(stdout)

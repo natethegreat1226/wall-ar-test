@@ -49,6 +49,42 @@ struct PictureLayout: Codable, Equatable {
         rotate(by: quarters.truncatingRemainder(dividingBy: 4) * .pi / 2)
     }
 
+    /// Keeps the picture's middle on the page, so it can't get lost.
+    mutating func keepOnPage(width: Float, height: Float) {
+        right = min(width / 2, max(-width / 2, right))
+        up = min(height / 2, max(-height / 2, up))
+    }
+
+    /// The part of the picture that lies on the page, as the corners of a shape.
+    /// They're measured from the picture's middle, along its own directions, and
+    /// go around counter-clockwise. What sticks out over the page is cut off.
+    func partOnPage(width: Float, height: Float, pictureSize: (width: Float, height: Float)) -> [SIMD2<Float>] {
+        let cosine = Float(cos(Double(rotation)))
+        let sine = Float(sin(Double(rotation)))
+        let half = SIMD2(pictureSize.width, pictureSize.height) / 2
+        var shape = [SIMD2(-half.x, -half.y), SIMD2(half.x, -half.y), half, SIMD2(-half.x, half.y)]
+            .map { SIMD2($0.x * cosine - $0.y * sine + right, $0.x * sine + $0.y * cosine + up) }
+
+        // Cut along the page's sides, one after the other.
+        for (outward, limit) in [
+            (SIMD2<Float>(1, 0), width / 2), (SIMD2(-1, 0), width / 2),
+            (SIMD2(0, 1), height / 2), (SIMD2(0, -1), height / 2),
+        ] {
+            var kept: [SIMD2<Float>] = []
+            for (i, end) in shape.enumerated() {
+                let start = shape[(i + shape.count - 1) % shape.count]
+                let (before, after) = ((start * outward).sum() - limit, (end * outward).sum() - limit)
+                if (before > 0) != (after > 0) { kept.append(start + (end - start) * (before / (before - after))) }
+                if after <= 0 { kept.append(end) }
+            }
+            shape = kept
+        }
+        return shape.map {
+            let place = $0 - SIMD2(right, up)
+            return SIMD2(place.x * cosine + place.y * sine, place.y * cosine - place.x * sine)
+        }
+    }
+
     mutating func center() {
         right = 0
         up = 0

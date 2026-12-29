@@ -560,7 +560,11 @@ final class PictureSession: ObservableObject {
 
     private func updatePicture() {
         let size = pictureSize
-        board.picture.show(preparedImage, size: [size.width, size.height], opacity: opacity)
+        // On paper, the page's edges cut off what sticks out. A surface has no edges.
+        let part = (mode == .paper ? look.page : nil).map {
+            layout.partOnPage(width: $0.width, height: $0.height, pictureSize: size)
+        }
+        board.picture.show(preparedImage, size: [size.width, size.height], part: part, opacity: opacity)
         board.layOutPicture(layout)
         updateHandMask()
     }
@@ -578,8 +582,11 @@ final class PictureSession: ObservableObject {
             return
         }
         guard let from = spot(at: start), let to = spot(at: end) else { return }
-        layout.right += to.right - from.right
-        layout.up += to.up - from.up
+        var moved = layout
+        moved.right += to.right - from.right
+        moved.up += to.up - from.up
+        if mode == .paper, let page = look.page { moved.keepOnPage(width: page.width, height: page.height) }
+        layout = moved
     }
 
     private func zoomPicture(by factor: Float, around point: CGPoint) {

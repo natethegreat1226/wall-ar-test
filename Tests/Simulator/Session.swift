@@ -44,6 +44,8 @@ struct Session {
     /// When the phone looks somewhere else.
     private(set) var glance: ClosedRange<Float>?
     let hasHand: Bool
+    /// From 1.5 seconds on, a corner is folded or lifted.
+    var cornerChange: Corner?
 
     init(number: Int, isHard: Bool = false) {
         self.number = number
@@ -197,6 +199,7 @@ struct Session {
             // In dim light a picture takes about a thirtieth of a second.
             let before = pagePlace(at: now - 0.033)
             let motion = isHard ? length(page.pose.center - before.pose.center) : 0
+            room.bentCorner = now >= 1.5 ? cornerChange : nil
             let share = room.film(view, page: page, hand: hand, motion: motion, dice: &dice)
             let seen = measured(view, dice: &dice)
             let clock = Date()

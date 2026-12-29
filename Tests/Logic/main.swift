@@ -428,6 +428,32 @@ check(zip(glided(from: 0.006, frames: 20), glided(from: 0.006, frames: 20).dropF
 let shares = stride(from: Float(0.0005), to: 0.012, by: 0.0005).map { glided(from: $0, frames: 1)[0] }
 check(zip(shares, shares.dropFirst()).allSatisfy { $1 >= $0 && $1 - $0 < 0.1 }, "glide: no hard limit between slow and fast")
 
+// On paper, the page's edges cut the picture. The page is 0.2 x 0.3, the picture fits it.
+func shapeArea(_ shape: [SIMD2<Float>]) -> Float {
+    shape.indices.reduce(0) { sum, i in
+        let (a, b) = (shape[i], shape[(i + 1) % shape.count])
+        return sum + (a.x * b.y - a.y * b.x) / 2
+    }
+}
+func cut(_ layout: PictureLayout, size: (width: Float, height: Float) = (0.2, 0.3)) -> [SIMD2<Float>] {
+    layout.partOnPage(width: 0.2, height: 0.3, pictureSize: size)
+}
+check(abs(shapeArea(cut(PictureLayout())) - 0.06) < 1e-5, "crop: all of it shows when it fits")
+let movedAside = cut(PictureLayout(right: 0.05, up: -0.1))
+check(abs(shapeArea(movedAside) - 0.15 * 0.2) < 1e-5, "crop: only the part on the page shows")
+check(abs(movedAside.map(\.x).max()! - 0.05) < 1e-5 && abs(movedAside.map(\.y).min()! + 0.05) < 1e-5, "crop: the right sides are cut")
+let turned = PictureLayout(right: 0.03, up: 0.02, rotation: 0.6)
+let turnedPart = cut(turned, size: (0.3, 0.4))
+check(shapeArea(turnedPart) > 0.03 && turnedPart.allSatisfy { corner in
+    let x = corner.x * Float(cos(0.6)) - corner.y * Float(sin(0.6)) + 0.03
+    let y = corner.x * Float(sin(0.6)) + corner.y * Float(cos(0.6)) + 0.02
+    return abs(x) < 0.1001 && abs(y) < 0.1501 && abs(corner.x) < 0.1501 && abs(corner.y) < 0.2001
+}, "crop: a turned picture stays on the page, too")
+check(cut(PictureLayout(right: 0.5)).isEmpty, "crop: nothing shows beside the page")
+var draggedAway = PictureLayout(right: 0.5, up: -0.9)
+draggedAway.keepOnPage(width: 0.2, height: 0.3)
+check(draggedAway.right == 0.1 && draggedAway.up == -0.15 && !cut(draggedAway).isEmpty, "crop: a picture can't be dragged off the page")
+
 // Reports stay when the app is closed.
 let reportFolder = FileManager.default.temporaryDirectory.appendingPathComponent("reports-\(UUID())")
 let firstStart = Date(timeIntervalSince1970: 1_000_000.4)

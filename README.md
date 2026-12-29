@@ -67,7 +67,8 @@ panels can't move the picture by accident.
 
 - **Grid** draws square fields over your photo, to copy it field by field.
   Without a photo the app shows a test grid.
-- **Fingers** drag, pinch and turn the picture.
+- **Fingers** drag, pinch and turn the picture. On paper it moves inside the page:
+  what goes over the edge is cropped.
 - **Adjust** has the look: grey, lines or a few tones, the opacity, removing the
   background, and the hand mask. **Lines** come from a photo or from a drawing.
 - **Hand mask** shows your hand and the pen in it in front of the picture. Apple's

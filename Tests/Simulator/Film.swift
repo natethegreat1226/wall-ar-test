@@ -1,6 +1,15 @@
 import Foundation
 
 /// A hand on the page, with a pen or with the fingers.
+/// A corner that is folded over, or that rises and so looks moved outwards.
+struct Corner {
+    /// 1 or -1: which corner.
+    var side: SIMD2<Float>
+    /// Along both edges, in metres.
+    var folded: Float = 0
+    var lifted: Float = 0
+}
+
 struct Hand {
     var tip: SIMD2<Float>
     var isPen: Bool
@@ -15,6 +24,8 @@ struct Room {
     static let height = 1440
 
     let page: Page
+    /// What somebody does to a corner while drawing.
+    var bentCorner: Corner?
     /// More sheets of the same paper that lie around.
     private(set) var otherPages: [Page] = []
     let paperName: String
@@ -200,6 +211,7 @@ struct Room {
 
         // A thin line that moves becomes wide and pale.
         let sharpness = blur / (blur + motion)
+        let bent = bentCorner
 
         var result = pixels
         result.withUnsafeMutableBufferPointer { out in
@@ -220,10 +232,22 @@ struct Room {
                     let roomX = homeRight + x * turn.x - y * turn.y
                     let roomY = homeUp + x * turn.y + y * turn.x
 
-                    let inside = min(halfWidth - abs(x), halfHeight - abs(y))
+                    var inside = min(halfWidth - abs(x), halfHeight - abs(y))
+                    var isBack = false
+                    if let corner = bent {
+                        let a = halfWidth - corner.side.x * x, b = halfHeight - corner.side.y * y
+                        if corner.lifted != 0 {
+                            func rise(_ distance: Float) -> Float { let r = max(0, 1 - distance / 0.09); return corner.lifted * r * r }
+                            inside = min(a + rise(b), b + rise(a), halfWidth + corner.side.x * x, halfHeight + corner.side.y * y)
+                        }
+                        if corner.folded > 0 {
+                            inside = min(inside, (a + b - corner.folded) * 0.7071)
+                            isBack = a < corner.folded && b < corner.folded
+                        }
+                    }
                     let paper = soft(inside, blur + motion)
                     var value: Float = 0
-                    if paper > 0 { value += paper * paperBrightness * (1 - ink(x, y) * sharpness) }
+                    if paper > 0 { value += paper * paperBrightness * (isBack ? 0.93 : 1 - ink(x, y) * sharpness) }
                     if paper < 1 {
                         // The paper throws a thin shadow.
                         let contact = 1 - 0.12 * soft(0.0012 + inside, 0.001)

@@ -67,6 +67,21 @@ extension PicturePose {
         ).straightened
     }
 
+    /// This pose on another plane, in the place where the viewer sees its middle now.
+    func laid(onto point: Vector, normal newNormal: Vector, seenFrom viewer: Vector) -> PicturePose {
+        var result = self
+        let direction = center - viewer
+        let approach = dot(direction, newNormal)
+        if abs(approach) > 0.0001 {
+            result.center = viewer + direction * (dot(point - viewer, newNormal) / approach)
+        }
+        let normal = normalized(newNormal)
+        result.normal = normal
+        result.up = normalized(up - normal * dot(up, normal))
+        result.right = cross(result.up, normal)
+        return result
+    }
+
     /// The same pose with its three directions exactly at right angles and of
     /// length 1. Every calculation is off by a tiny bit, and that would add up
     /// until the picture is stretched.

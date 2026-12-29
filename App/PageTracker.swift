@@ -55,6 +55,9 @@ struct PageTracker {
     private var steadier = Steadier()
     /// How the paper is curled.
     private var outline = PageOutlineShape()
+    private var lastLean = -Double.infinity
+    /// The plane that was measured. The paper can lie a little askew to it.
+    private var measuredPlane: PicturePose?
 
     /// Print and lines on the paper. They keep the picture still while a hand
     /// or its shadow changes how the edges look. On blank paper there are none.
@@ -106,6 +109,18 @@ struct PageTracker {
         /// At the right height, the edges fit this much better than before.
         static let betterAtRightHeight: Float = 0.6
         static let mostHeightChange: Float = 0.03
+        /// Seconds between two looks at how the paper lies, and the share of the
+        /// difference that is corrected each time.
+        static let leanInterval = 0.1
+        /// The step in brightness at the edges that it takes.
+        static let contrastForLean: Float = 15
+        /// If the page fits this much better without one side, that side is wrong.
+        static let betterWithoutSide: Float = 0.5
+        static let leanShare: Float = 0.03
+        /// The paper really lies askew if the edges fit this much better then.
+        static let betterWithLean: Float = 0.8
+        static let mostLean: Float = 8 * .pi / 180
+        static let mostLift: Float = 0.015
         /// Going back to a place that was left less than this long ago is
         /// jumping to and fro, if it's further away than `jump`.
         static let timeToGoBack = 20.0
@@ -504,6 +519,7 @@ struct PageTracker {
         if !isMeasured, !hasStandardSize, correctSize(view, time: time) { return }
 
         if isMeasured, !isTouched, correctHeight(view, time: time) { return }
+        defer { lean(image: image, camera: camera, time: time, isTouched: isTouched) }
 
         if isHeldByMarks, !showsPush(page, in: view) {
             stayOnMarks(page, view, image: image, camera: camera, time: time, isTouched: isTouched)
@@ -719,6 +735,55 @@ struct PageTracker {
         return heightProposal == nil
     }
 
+    /// A sheet never lies quite flat on the table: it waves, or lies on something.
+    /// Then no place on the table fits all four sides, but a slightly raised and
+    /// tilted one does. It's approached slowly, because a hand changes it too.
+    private mutating func lean(image: GrayImage, camera: CameraView, time: Double, isTouched: Bool) {
+        // Faint edges are too easily confused with lines and shadows for this.
+        guard let page, isMeasured, !finder.isSensitive, contrast ?? 0 > Limits.contrastForLean,
+              time >= movingUntil, time - lastLean >= Limits.leanInterval, lastShift < Limits.smallShift
+        else { return }
+        lastLean = time
+        // Without the learned curl, which would hide that the page lies askew.
+        let seen = finder.findSides(of: page, in: image, camera: camera, searchDistance: PageFitter.search)
+        guard seen.count == 4, seen.allSatisfy(\.isGood), seen.filter(\.isClear).count >= 2 else { return }
+        let view = PageSolver.View(camera: camera, sides: seen)
+        // Always seen from the measured plane, so that errors can't add up.
+        let plane = measuredPlane ?? page.pose
+        measuredPlane = plane
+        var start = page
+        start.pose = page.pose.laid(onto: plane.center, normal: plane.normal, seenFrom: camera.position)
+        guard let flat = solver.solve(start, views: [view], freedom: .place),
+              let askew = solver.solve(start, views: [view], freedom: .placeAndDesk) else { return }
+        let new = askew.page.pose
+        guard askew.mismatch < Limits.betterWithLean * flat.mismatch, askew.mismatch < Limits.mismatch,
+              dot(new.normal, plane.normal) > Float(cos(Double(Limits.mostLean))),
+              abs(dot(new.center - plane.center, plane.normal)) < Limits.mostLift else { return }
+
+        // A hand's shadow moves one side, a tilted sheet several. So if the other
+        // three fit as they are, the page isn't tilted.
+        if isTouched {
+            for side in seen.indices {
+                var others = view
+                others.sides.remove(at: side)
+                if let fit = solver.solve(start, views: [others], freedom: .place),
+                   fit.mismatch < Limits.betterWithoutSide * flat.mismatch { return }
+            }
+        }
+
+        // Only the plane changes. Its middle stays where it's seen, so a shadow
+        // that looks like an edge can't drag the picture along.
+        let share = Limits.leanShare
+        let normal = page.pose.normal + (new.normal - page.pose.normal) * share
+        let height = dot(new.center - page.pose.center, page.pose.normal) * share
+        let pose = page.pose.laid(
+            onto: page.pose.center + page.pose.normal * height, normal: normal, seenFrom: camera.position
+        )
+        scan.pageMoved(from: page.pose, to: pose)
+        marksPose = marksPose.carried(from: page.pose, to: pose)
+        self.page?.pose = pose
+    }
+
     /// True when two sides that meet in a corner can both be seen.
     private func showsCorner(_ sides: [EdgeFinder.Side]) -> Bool {
         sides.indices.contains { sides[$0].isGood && sides[($0 + 1) % sides.count].isGood }
@@ -829,6 +894,7 @@ struct PageTracker {
 
         self.page = measured
         outline = PageOutlineShape()
+        measuredPlane = nil
         marks = nil // They lie on the paper as it was measured before.
         steadier = Steadier()
         isMeasured = true

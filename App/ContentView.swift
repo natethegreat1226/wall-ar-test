@@ -165,7 +165,7 @@ struct ContentView: View {
                     : "Keep the whole page in view while you move."
             }
             if session.zoom.isOn {
-                return "Enlarged. Drag to look around, pinch to zoom."
+                return "Enlarged. Drag to look around. To move the picture, go back to 1."
             }
             if look.isMeasured {
                 return "On the page, \(session.pageSizeText(page))"
