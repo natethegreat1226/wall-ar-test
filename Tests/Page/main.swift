@@ -120,6 +120,14 @@ for step in 1...10 {
 check(mostBehind < 4, "pushing by hand: at most \(mostBehind) mm behind while it moves")
 for _ in 0..<5 { follow(film(moved, still), still) }
 
+// On a pad, the sheet lies 12 mm above the table.
+var onPad = moved
+onPad.pose.center.y += 0.012
+for _ in 0..<15 { follow(film(onPad, still), still) }
+check(millimetres(tracker.page, from: onPad) < 2.5, "pad: \(millimetres(tracker.page, from: onPad)) mm off on top of a pad")
+for _ in 0..<15 { follow(film(moved, still), still) }
+check(millimetres(tracker.page, from: moved) < 2.5, "pad: \(millimetres(tracker.page, from: moved)) mm off after the pad is gone")
+
 // An arm hides most of the page while another sheet lies next to it.
 let neighbour = pageOnDesk(x: 0.16, z: 0.04, turn: -12)
 let beforeArm = tracker.page!

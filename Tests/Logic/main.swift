@@ -289,9 +289,9 @@ for (name, ink) in [("blue", penBlue), ("red", inkRed)] {
     // From the page's middle, which is at 10.8 and 14.4 cm. The other end lies
     // on the hand, where it doesn't matter how far the bar goes.
     let tip = SIMD2<Float>(-0.018, -0.036), tail = SIMD2<Float>(0.0907, 0.0147)
-    let tipError = finder.pen.map { min(far($0.start, tip), far($0.end, tip)) } ?? 9
+    let tipError = finder.pen.map { far($0.tip, tip) } ?? 9
     let tailError = finder.pen.map { $0.distance(to: tail) } ?? 9
-    check(tipError < 0.005 && tailError < 0.002, "pen: the \(name) one's tip is \(tipError * 1000) mm off, its other end \(tailError * 1000) mm")
+    check(tipError < 0.006 && tailError < 0.002, "pen: the \(name) one's tip is \(tipError * 1000) mm off, its other end \(tailError * 1000) mm")
     check(abs((finder.pen?.halfWidth ?? 0) - 0.004) < 0.0012, "pen: it's \((finder.pen?.halfWidth ?? 0) * 2000) mm wide instead of 8")
     handLook(&finder, time: 0.95, people: { _, _ in false }) { x, y in scene(x, y, pen: ink) }
     check(finder.pen != nil, "pen: it stays when Apple misses the hand once")
@@ -300,6 +300,11 @@ for (name, ink) in [("blue", penBlue), ("red", inkRed)] {
     handLook(&finder, time: 1.45, people: isSeen) { x, y in scene(x, y, pen: ink) }
     check(finder.pen != nil, "pen: it isn't learned in a moment without a hand")
 }
+// Apple's detection often takes the pen between the fingers for the hand.
+var swallowed = learned()
+for i in 0..<5 { handLook(&swallowed, time: 0.7 + Double(i) / 30, people: isHand) { x, y in scene(x, y, pen: penBlue) } }
+let swallowedError = swallowed.pen.map { far($0.tip, SIMD2(-0.018, -0.036)) } ?? 9
+check(swallowedError < 0.004, "pen: the tip is \(swallowedError * 1000) mm off when the rest counts as the hand")
 var emptyHand = learned()
 for i in 0..<10 { handLook(&emptyHand, time: 0.7 + Double(i) / 30, people: isHand) { x, y in scene(x, y, pen: nil) } }
 check(emptyHand.pen == nil, "pen: a hand without one has none, also with a shadow, a line and a ruler")
@@ -312,22 +317,66 @@ for i in 0..<10 {
     }
 }
 if let now = quickHand.pen, let later = quickHand.pen(after: 0.035) {
-    let ahead = min(later.start.x, later.end.x) - min(now.start.x, now.end.x)
+    let ahead = later.tip.x - now.tip.x
     check(ahead > 0.003 && ahead < 0.009, "pen: \(ahead * 1000) mm ahead of a hand that moves 7 mm")
 } else {
     check(false, "pen: found in a quick hand")
 }
 
 // The pen's hole in the picture.
-let bar = PenBar(start: SIMD2(-0.05, 0), end: SIMD2(0.05, 0), halfWidth: 0.005)
-func penHole(_ layout: PictureLayout, x: Float, y: Float) -> UInt8 {
-    let mask = MaskPicture(pen: bar, layout: layout, pictureSize: (0.2, 0.2))
+let bar = PenBar(tip: SIMD2(-0.05, 0), end: SIMD2(0.05, 0), halfWidth: 0.005)
+let barCover: [Float] = (0..<HandMask.rows * HandMask.columns).map { square in
+    bar.distance(to: SIMD2(
+        ((Float(square % HandMask.columns) + 0.5) / Float(HandMask.columns) - 0.5) * 0.216,
+        (0.5 - (Float(square / HandMask.columns) + 0.5) / Float(HandMask.rows)) * 0.288
+    )) < 0 ? 1 : 0
+}
+func penHole(_ layout: PictureLayout, x: Float, y: Float, shift: SIMD2<Float> = .zero) -> UInt8 {
+    let mask = MaskPicture(cover: barCover, shift: shift, pageWidth: 0.216, pageHeight: 0.288, layout: layout, pictureSize: (0.2, 0.2))
     return mask.pixels[Int(y * Float(mask.height - 1)) * mask.width + Int(x * Float(mask.width - 1))]
 }
 check(penHole(PictureLayout(), x: 0.3, y: 0.5) == 0 && penHole(PictureLayout(), x: 0.7, y: 0.51) == 0, "pen: the picture is hidden on it")
-check(penHole(PictureLayout(), x: 0.5, y: 0.46) == 255 && penHole(PictureLayout(), x: 0.2, y: 0.5) == 255, "pen: and shows beside it")
+check(penHole(PictureLayout(), x: 0.5, y: 0.44) == 255 && penHole(PictureLayout(), x: 0.2, y: 0.5) == 255, "pen: and shows beside it")
 check(penHole(PictureLayout(rotation: .pi / 2), x: 0.5, y: 0.3) == 0 && penHole(PictureLayout(rotation: .pi / 2), x: 0.3, y: 0.5) == 255, "pen: also in a turned picture")
 check(penHole(PictureLayout(up: 0.05), x: 0.5, y: 0.75) == 0 && penHole(PictureLayout(up: 0.05), x: 0.5, y: 0.5) == 255, "pen: also in a moved picture")
+
+check(penHole(PictureLayout(), x: 0.5, y: 0.4, shift: SIMD2(0, 0.02)) == 0 && penHole(PictureLayout(), x: 0.5, y: 0.5, shift: SIMD2(0, 0.02)) == 255, "pen: ahead of a pen that moves up")
+
+// What's hidden is what the camera sees, not the straight bar.
+var drawing = learned()
+for i in 0..<5 {
+    handLook(&drawing, time: 0.7 + Double(i) / 30, people: isHand) { x, y in
+        // A line was just drawn, up to the pen's tip.
+        x > 5 && x < 9.2 && abs(y - 18) < 0.05 ? penBlue : scene(x, y, pen: penBlue)
+    }
+}
+func isPenHidden(_ x: Float, _ y: Float) -> Bool { drawing.cover[Int(y * 5) * HandMask.columns + Int(x * 5)] > 0.4 }
+check(isPenHidden(10.5, 17.3) && isPenHidden(11.5, 16.8), "pen: it's hidden between its tip and the hand")
+check(!isPenHidden(6, 18) && !isPenHidden(8, 18), "pen: a line that was just drawn isn't hidden")
+check(!isPenHidden(11.5, 14), "pen: a shadow isn't hidden")
+check(emptyHand.cover.filter { $0 > 0.4 }.count < 30, "pen: next to nothing is hidden beside a hand without one, \(emptyHand.cover.filter { $0 > 0.4 }.count) squares")
+
+// A black pen with a tip of grey metal. Neither has a colour of its own.
+let black = Paint(y: 20, blue: 128, red: 128)
+let metal = Paint(y: 120, blue: 128, red: 128)
+for (name, people) in [("around it", isSeen), ("and on it", isHand)] {
+    var finder = learned()
+    for i in 0..<5 {
+        handLook(&finder, time: 0.7 + Double(i) / 30, people: people) { x, y in scene(x, y, pen: x < 12 ? metal : black) }
+    }
+    func isHidden(_ x: Float, _ y: Float) -> Bool { finder.cover[Int(y * 5) * HandMask.columns + Int(x * 5)] > 0.4 }
+    check(isHidden(10, 17.6) && isHidden(11.5, 16.8), "pen: a grey tip is hidden, with Apple's hand \(name)")
+    check(isHidden(17, 14.3), "pen: a black barrel is hidden, with Apple's hand \(name)")
+    check(!isHidden(8, 18.3) && !isHidden(11.5, 14), "pen: paper and shadow beside a black pen aren't, with Apple's hand \(name)")
+}
+// Apple's detection leaves out the fingers that hold the pen.
+var missedFinger = learned()
+for i in 0..<5 {
+    handLook(&missedFinger, time: 0.7 + Double(i) / 30, people: { x, y in isSeen(x, y) && x > 14 }) { x, y in scene(x, y, pen: penBlue) }
+}
+check([(13, 14), (13, 19), (10.5, 17.3)].allSatisfy { missedFinger.cover[Int($0.1 * 5) * HandMask.columns + Int($0.0 * 5)] > 0.4 },
+      "pen: fingers that Apple leaves out are hidden, and the tip beyond them")
+check(missedFinger.cover[70 * HandMask.columns + 57] < 0.4, "pen: their shadow isn't")
 
 // Apple's detection takes the whole sheet for a person.
 var wholeSheet = learned()

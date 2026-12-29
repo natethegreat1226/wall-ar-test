@@ -124,6 +124,9 @@ final class PictureSession: ObservableObject {
     /// The latest look for the pen, on iPhones with Apple's people detection.
     private var penLook: PenWorker.Output?
     private var lastPenFrame: TimeInterval = 0
+    private var lastRestless: TimeInterval = 0
+    /// The camera picture that was handled last.
+    private var lastWatchedFrame: TimeInterval = 0
     /// Set when the picture was moved on a surface, so the mask has to learn
     /// again. Only for iPhones without Apple's people detection.
     private var maskIsOutdated = false
@@ -186,6 +189,12 @@ final class PictureSession: ObservableObject {
 
         arView.session.delegate = mapKeeper
         UIApplication.shared.isIdleTimerDisabled = true
+        // Effects for solid objects. A flat picture doesn't need them, and they
+        // warm up the phone.
+        arView.renderOptions.formUnion([
+            .disableMotionBlur, .disableDepthOfField, .disableCameraGrain, .disableGroundingShadows,
+            .disableFaceMesh, .disableAREnvironmentLighting,
+        ])
         runCamera()
         updatePicture()
         log("lenses for AR: \(Self.lensText)")
@@ -242,7 +251,7 @@ final class PictureSession: ObservableObject {
         let configuration = ARWorldTrackingConfiguration()
         configuration.planeDetection = [.vertical, .horizontal]
         configuration.initialWorldMap = wallToOpen?.wall.map
-        if usesWideLens, let format = Self.wideFormat {
+        if let format = usesWideLens ? Self.wideFormat : Self.calmFormat(like: configuration.videoFormat) {
             configuration.videoFormat = format
         }
         // It's always on, also when no mask is used: changing it later would
@@ -276,6 +285,14 @@ final class PictureSession: ObservableObject {
     /// Only some iPhones offer the 0.5 lens for AR.
     private static let wideFormat = ARWorldTrackingConfiguration.supportedVideoFormats.first {
         $0.captureDeviceType == .builtInUltraWideCamera
+    }
+    /// Thirty camera pictures a second instead of sixty. Each one is searched for
+    /// people and drawn on the screen, so this spares the phone a lot of heat.
+    private static func calmFormat(like format: ARConfiguration.VideoFormat) -> ARConfiguration.VideoFormat? {
+        ARWorldTrackingConfiguration.supportedVideoFormats.first {
+            $0.captureDeviceType == .builtInWideAngleCamera && $0.framesPerSecond == 30
+                && $0.imageResolution == format.imageResolution
+        }
     }
     static var hasWideLens: Bool { wideFormat != nil }
 
@@ -312,9 +329,7 @@ final class PictureSession: ObservableObject {
         guard isPlaced, let frame = arView.session.currentFrame, let pose = board.pose(in: frame) else { return nil }
         var place = SIMD2(layout.right, layout.up)
         if mode == .paper, let pen = penLook?.pen {
-            // The end that's closer to the picture's middle is the tip.
-            let ends = [pen.start, pen.end].sorted { length($0 - place) < length($1 - place) }
-            place = ends[0]
+            place = pen.tip
         }
         guard let point = arView.project(pose.center + pose.right * place.x + pose.up * place.y),
               arView.bounds.contains(point) else { return nil }
@@ -598,11 +613,31 @@ final class PictureSession: ObservableObject {
 
     // MARK: - Following the paper and the hand
 
+    /// Whether the page or surface has lain still for a while, with its edges in
+    /// place. Then a few looks a second are enough to notice a push.
+    private var isCalm: Bool {
+        isPlaced && !isFindingPage && elapsedTime > lastRestless + 2
+    }
+
+    /// Notes when something moved or wasn't sure, see `isCalm`.
+    private func noteRestlessness(_ new: PageWorker.Output) {
+        let isSettled = mode == .surface
+            ? new.shift < 0.002 : new.isMeasured && new.status == .following && new.shift < 0.003
+        if !isSettled { lastRestless = elapsedTime }
+    }
+
     /// The shortest time between two looks, in seconds. A hot phone gets a rest.
     private var lookInterval: TimeInterval {
         switch ProcessInfo.processInfo.thermalState {
-        case .nominal, .fair: return 0.03
+        case .nominal, .fair: return isCalm ? 0.09 : 0.025
         default: return 0.15
+        }
+    }
+
+    private var isHot: Bool {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal, .fair: return false
+        default: return true
         }
     }
 
@@ -638,6 +673,7 @@ final class PictureSession: ObservableObject {
         Task {
             let output = await pageWorker.look(input)
             if number == sceneNumber {
+                noteRestlessness(output)
                 if let shift = output.wallShift, board.transform == boardBefore {
                     moveBoard(by: shift)
                 }
@@ -659,7 +695,8 @@ final class PictureSession: ObservableObject {
     private func startPenLook(_ frame: ARFrame) {
         guard masksHand, isPlaced, !penWorkerIsBusy,
               // A hot phone gets a rest.
-              frame.timestamp > lastPenFrame + (lookInterval > 0.1 ? 0.06 : 0),
+              // Without a hand there's no pen, so a few looks are enough.
+              frame.timestamp > lastPenFrame + (penLook?.people.contains(true) == false ? 0.09 : isHot ? 0.06 : 0),
               let people = frame.segmentationBuffer,
               let page = mode == .paper ? look.page : pictureOnSurface,
               let origin = placesOrigin(in: frame)
@@ -857,16 +894,18 @@ final class PictureSession: ObservableObject {
             let place = mode == .paper ? layout : PictureLayout()
             var mask: MaskPicture?
             if masksHand, let penLook {
-                if var covered = penLook.correctedHand {
-                    if let pen = penLook.penSquares {
-                        covered = zip(covered, pen).map { $0 || $1 }
-                    }
+                if let hand = penLook.correctedHand {
+                    let covered = zip(hand, penLook.penSquares).map { $0 || $1 }
                     mask = MaskPicture(
                         isCovered: covered, pageWidth: penLook.page.width, pageHeight: penLook.page.height,
                         layout: place, pictureSize: pictureSize
                     )
-                } else {
-                    mask = penLook.pen.map { MaskPicture(pen: $0, layout: place, pictureSize: pictureSize) }
+                } else if penLook.cover.contains(where: { $0 > 0 }) {
+                    mask = MaskPicture(
+                        cover: penLook.cover, shift: penLook.coverShift,
+                        pageWidth: penLook.page.width, pageHeight: penLook.page.height,
+                        layout: place, pictureSize: pictureSize
+                    )
                 }
             }
             board.picture.applyMask(mask)
@@ -1103,7 +1142,7 @@ final class PictureSession: ObservableObject {
             pictureState: pictureState(in: frame),
             people: penLook.map { TestClip.packed($0.people) },
             area: penLook.map { TestClip.numbers(for: $0.page) },
-            pen: penLook?.pen.map { [$0.start.x, $0.start.y, $0.end.x, $0.end.y, $0.halfWidth] }
+            pen: penLook?.pen.map { [$0.tip.x, $0.tip.y, $0.end.x, $0.end.y, $0.halfWidth] }
         )
     }
 
@@ -1162,13 +1201,15 @@ final class PictureSession: ObservableObject {
             // The clock starts again after "Start over".
             if elapsedTime < lastStatus {
                 (lastStatus, lastDetails, lastSample) = (-1, -1, -1)
+                lastRestless = 0
             }
             // Before placing, the crosshair must react quickly. Later it hardly matters.
             if elapsedTime >= lastStatus + (isPlaced ? 0.5 : 0.1) {
                 lastStatus = elapsedTime
                 updateStatus()
             }
-            if let frame = arView.session.currentFrame {
+            if let frame = arView.session.currentFrame, frame.timestamp != lastWatchedFrame {
+                lastWatchedFrame = frame.timestamp
                 startLook(frame)
                 startPenLook(frame)
                 record(frame)
@@ -1188,7 +1229,7 @@ final class PictureSession: ObservableObject {
                     keepReport()
                 }
             }
-            try? await Task.sleep(for: .milliseconds(33))
+            try? await Task.sleep(for: .milliseconds(12))
         }
     }
 
@@ -1222,7 +1263,7 @@ final class PictureSession: ObservableObject {
                 light: frame.lightEstimate.map { Float($0.ambientIntensity) },
                 angle: pose.viewingAngle(from: cameraPosition),
                 distance: length(cameraPosition - pose.center),
-                isHot: lookInterval > 0.1
+                isHot: isHot
             ))
         } else {
             coach.reset()
@@ -1260,6 +1301,7 @@ final class PictureSession: ObservableObject {
             correction: board.correction(in: frame)
         )
         sample.temperature = ProcessInfo.processInfo.thermalState.summary
+        sample.processor = ProcessorLoad.now
         sample.covered = look.covered == nil && look.people == nil ? nil : look.handShare
         if mode == .surface, isPlaced {
             sample.wall = TestReport.WallSample(
@@ -1468,15 +1510,6 @@ private extension UIDevice {
 }
 
 private extension PenWorker.Output {
-    /// The squares under the pen, for the developer view.
-    var penSquares: [Bool]? {
-        guard let pen else { return nil }
-        let (columns, rows) = (HandMask.columns, HandMask.rows)
-        return (0..<columns * rows).map { square in
-            pen.distance(to: SIMD2(
-                ((Float(square % columns) + 0.5) / Float(columns) - 0.5) * page.width,
-                (0.5 - (Float(square / columns) + 0.5) / Float(rows)) * page.height
-            )) < pen.halfWidth
-        }
-    }
+    /// The squares that the pen hides.
+    var penSquares: [Bool] { cover.map { $0 > 0.4 } }
 }

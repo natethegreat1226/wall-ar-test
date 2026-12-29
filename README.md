@@ -72,7 +72,10 @@ panels can't move the picture by accident.
   background, and the hand mask. **Lines** come from a photo or from a drawing.
 - **Hand mask** shows your hand and the pen in it in front of the picture. Apple's
   people detection hides the picture behind the hand. It doesn't know pens, so
-  the app looks for the pen itself, as something straight in that hand.
+  the app hides whatever touches the hand and has another colour than the paper.
+  A shadow has the paper's colour, only darker, so the picture stays visible there.
+  Black is darker than any shadow, so black pens are found too, and grey tips lie
+  on the pen's line. Fingers that Apple's detection leaves out are added.
 - **1, 2 and 3** enlarge the view for fine details. The camera doesn't zoom, so
   the app still sees the whole page. While the view is enlarged, your fingers
   move the view and not the picture. **0.5** changes to the wide lens, on iPhones
@@ -138,10 +141,30 @@ the hand, and orange the pen.
 | `Feedback` | Short vibrations |
 | `Coach` | Tips when it's too dark or the angle is too flat |
 | `VideoRecorder`, `TestClip` | Record time-lapses and test clips |
-| `TestReport`, `ReportKeeper`, `RoomMap`, `EdgeMarks` | Developer view: report, saving it, map, dots on the edges |
+| `TestReport`, `ReportKeeper`, `ProcessorLoad`, `RoomMap`, `EdgeMarks` | Developer view: report, saving it, map, dots on the edges |
 
 These files are in `App`. `project.yml` has the app's settings, and XcodeGen
 makes the Xcode project from it.
+
+## Change the code from a Windows PC
+
+Any editor works, such as Visual Studio Code with the Swift extension. Apple's
+tools only run on a Mac, so GitHub builds the app:
+
+1. Change the files in `App` and push to `main`. A build takes about 5 minutes.
+2. If it fails, open **Actions**, then the red build. The lines with `error:` name
+   the file and the line.
+3. If it works, the new IPA is under **Releases**.
+
+The files without ARKit or RealityKit run on the PC too, with Docker Desktop:
+
+    docker run --rm -v "%cd%:/src" -w /src swift:6.2 Tests/run-linux.sh
+
+(`%cd%` is for the Command Prompt. PowerShell needs `${PWD}` there.)
+
+On the iPhone, **Developer** shows live numbers, **Test clip** records what the
+app saw, and **Report** has the events. `Tests/Pen` and `Tests/Replay` run a test
+clip through the code again.
 
 ## The tests
 
@@ -158,8 +181,6 @@ makes the Xcode project from it.
 
 None of them can test ARKit itself. That needs a real iPhone.
 
-`Tests/ClipLabels` isn't a test of the code: neural networks label a test clip and
-measure how far the app was off. It runs by hand, on Windows too. See its README.
-
-A push to `main` that changes the app starts the build and the Linux tests at
-GitHub. The Mac tests are started by hand: **Actions > Checks > Run workflow**.
+A push to `main` that changes the app starts the build at GitHub, unless the
+commit's message has `[skip ci]`. The tests there are started by hand, to save
+minutes: **Actions > Checks > Run workflow**.

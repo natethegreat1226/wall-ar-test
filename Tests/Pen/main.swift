@@ -25,7 +25,9 @@ struct Place {
 }
 
 var finder = PenFinder()
+let showsBar = ProcessInfo.processInfo.environment["BAR"] != nil
 var output = Data()
+var clearness = Data()
 var lastHand: [Bool] = []
 var times: [Double] = []
 for (index, picture) in clip.pictures.enumerated() {
@@ -33,6 +35,7 @@ for (index, picture) in clip.pictures.enumerated() {
           (index + 1) * width * height * 3 / 2 <= frames.count
     else {
         output += Data(count: HandMask.columns * HandMask.rows)
+        clearness += Data(count: HandMask.columns * HandMask.rows)
         continue
     }
     let phone = Place(picture.camera)
@@ -42,9 +45,16 @@ for (index, picture) in clip.pictures.enumerated() {
         opticalCenter: Pixel(picture.lens[2], picture.lens[3]) / 2
     )
     // On a wall the app watches a bit more than the picture.
-    let size = picture.page ?? [0.245, 0.245]
+    let area = picture.area
+    let size = area.map { [$0[9], $0[10]] } ?? picture.page ?? [0.245, 0.245]
     let page = Page(
-        pose: PicturePose(
+        pose: area.map { n in
+            let right = Vector(n[3], n[4], n[5]), up = Vector(n[6], n[7], n[8])
+            return PicturePose(
+                center: anchor.point(Vector(n[0], n[1], n[2])), right: anchor.direction(right),
+                up: anchor.direction(up), normal: anchor.direction(cross(right, up))
+            )
+        } ?? PicturePose(
             center: anchor.point(board.w), right: anchor.direction(board.x),
             up: anchor.direction(board.y), normal: anchor.direction(board.z)
         ), width: size[0], height: size[1]
@@ -72,17 +82,21 @@ for (index, picture) in clip.pictures.enumerated() {
             times.append(Date().timeIntervalSince(before) * 1000)
         }
     }
+    clearness += Data(finder.clearness.map { UInt8($0 * 255) })
     // 1 is the hand, 2 the pen, 3 what could have been a pen.
     output += Data((0..<HandMask.columns * HandMask.rows).map { square in
         let place = SIMD2(
             ((Float(square % HandMask.columns) + 0.5) / Float(HandMask.columns) - 0.5) * size[0],
             (0.5 - (Float(square / HandMask.columns) + 0.5) / Float(HandMask.rows)) * size[1]
         )
-        if let pen = finder.pen, pen.distance(to: place) < pen.halfWidth { return 2 }
+        // BAR shows the straight pen that was looked for, not the mask.
+        if showsBar ? finder.pen.map({ $0.distance(to: place) < 0 }) ?? false : finder.cover[square] > 0.4 { return 2 }
         let hand = finder.correctedHand ?? lastHand
         return hand[square] ? 1 : finder.isCandidate[square] ? 3 : 0
     })
 }
 try output.write(to: URL(fileURLWithPath: arguments[4]))
+// How clearly each square is a pen, to find causes.
+if arguments.count > 5 { try clearness.write(to: URL(fileURLWithPath: arguments[5])) }
 times.sort()
 print("typical time \(times[times.count / 2]) ms, longest \(times.last!) ms")
