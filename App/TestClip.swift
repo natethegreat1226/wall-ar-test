@@ -23,9 +23,15 @@ struct TestClip: Codable {
         /// Where Apple's detection saw a hand. One bit for every square of
         /// HandMask, row by row, on the page or the watched part of a surface.
         var people: Data?
+        /// Where those squares are, relative to the board on a surface or the
+        /// anchor on paper: the middle (3 numbers), the directions to the right
+        /// and up (3 each), width and height.
+        var area: [Float]?
+        /// The pen's two ends and half its width, from the middle of the area.
+        var pen: [Float]?
     }
 
-    var version = 3
+    var version = 4
     var device: String
     var picture: String
     /// Seconds in the report at which the clip began.
@@ -33,6 +39,10 @@ struct TestClip: Codable {
     /// The text report from the end of the clip.
     var report = ""
     var pictures: [Picture] = []
+
+    static func numbers(for page: Page) -> [Float] {
+        [page.pose.center, page.pose.right, page.pose.up].flatMap { [$0.x, $0.y, $0.z] } + [page.width, page.height]
+    }
 
     /// Eight squares in every byte, the first one in the highest bit.
     static func packed(_ squares: [Bool]) -> Data {

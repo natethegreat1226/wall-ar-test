@@ -23,8 +23,10 @@ struct SurfaceFinder {
 
     let arView: ARView
 
+    /// The middle of the screen, also while the view is enlarged and moved.
     var crosshair: CGPoint {
-        CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+        guard let screen = arView.superview else { return CGPoint(x: arView.bounds.midX, y: arView.bounds.midY) }
+        return arView.convert(CGPoint(x: screen.bounds.midX, y: screen.bounds.midY), from: screen)
     }
 
     /// - Parameter guess: whether to guess walls or tables where ARKit hasn't

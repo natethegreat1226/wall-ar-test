@@ -70,9 +70,13 @@ panels can't move the picture by accident.
 - **Fingers** drag, pinch and turn the picture.
 - **Adjust** has the look: grey, lines or a few tones, the opacity, removing the
   background, and the hand mask. **Lines** come from a photo or from a drawing.
-- **Hand mask** shows your hand and the pen in it in front of the picture. It
-  only works while Apple's people detection sees a hand, and only adds what
-  touches that hand, so other things on the page don't make holes in the picture.
+- **Hand mask** shows your hand and the pen in it in front of the picture. Apple's
+  people detection hides the picture behind the hand. It doesn't know pens, so
+  the app looks for the pen itself, as something straight in that hand.
+- **1, 2 and 3** enlarge the view for fine details. The camera doesn't zoom, so
+  the app still sees the whole page. While the view is enlarged, your fingers
+  move the view and not the picture. **0.5** changes to the wide lens, on iPhones
+  that offer it for AR.
 - **Position** has the choice between surface and paper, the size, turning, and
   steps of 1 mm.
 - **Save surface** (in **Position**) keeps the picture and a map of the room, to
@@ -98,7 +102,7 @@ wanders, and doesn't look for the page.
 **Developer** shows ARKit's points in the camera view, and either live
 numbers or a 3D map of the room (drag to turn it) with a graph. In paper mode the page's edges
 get dots: green matches, pink is hidden, grey is outside the picture. Red shows
-the hand, orange the pen, and blue a shadow that Apple took for a hand.
+the hand, and orange the pen.
 
 - **Flag it** marks this moment in the report.
 - **Test clip** records up to 30 seconds of the camera, without the picture, and
@@ -126,7 +130,8 @@ the hand, orange the pen, and blue a shadow that Apple took for a hand.
 | `ScanGuide`, `PageOutline` | The drawing that shows where to hold the phone, and the frame around the page |
 | `CalmMessage` | Keeps messages on the screen long enough to read them |
 | `PageSearch` | Finds the page again when it was moved |
-| `HandAndPen`, `HandWorker` | The hand mask: starts from Apple's hand, takes shadows away and adds the pen |
+| `PenFinder`, `PenWorker` | Find the pen in the hand, and notice when Apple's detection takes the sheet for a person |
+| `ViewZoom` | Enlarges the view without zooming the camera |
 | `HandMask` | Our own hand finding for iPhones without Apple's |
 | `Page`, `CameraView`, `PictureGeometry`, `Transforms` | The maths |
 | `HandOverlay`, `FlatMap` | The coloured mask in the developer view |
@@ -148,11 +153,13 @@ makes the Xcode project from it.
 | `Tests/Replay` | Following the page in a test clip from the app | By hand |
 | `Tests/Simulator` | Many random drawing sessions: paper, table, light, hand, pushes | A few in `Tests/run-linux.sh`, more by hand |
 | `Tests/PublicPages` | Following real sheets in the public SmartDoc recordings | By hand |
-| `Tests/ClipLabels` | Neural networks label a test clip and measure how far the app was off, see its README | By hand, on Windows too |
-| `Tests/HandAndPen` | The hand mask on a test clip | By hand |
+| `Tests/Pen` | Finding the pen in a test clip | By hand |
 | `Tests/Clip`, `Tests/Mask` | Page and hand finding on other recordings | By hand |
 
 None of them can test ARKit itself. That needs a real iPhone.
+
+`Tests/ClipLabels` isn't a test of the code: neural networks label a test clip and
+measure how far the app was off. It runs by hand, on Windows too. See its README.
 
 A push to `main` that changes the app starts the build and the Linux tests at
 GitHub. The Mac tests are started by hand: **Actions > Checks > Run workflow**.

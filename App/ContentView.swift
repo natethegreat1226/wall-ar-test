@@ -81,7 +81,7 @@ struct ContentView: View {
             session.mode.rawValue, session.notice ?? "",
             session.lastDrift.map { "\($0)" } ?? "",
             "\(session.isPlaced) \(session.isFindingPage) \(session.isOpeningWall)",
-            "\(session.isSpotMarked) \(session.isLocked) \(session.cameraIsBlocked)",
+            "\(session.isSpotMarked) \(session.isLocked) \(session.cameraIsBlocked) \(session.zoom.isOn)",
             "\(session.isScanning) \(session.pageLook.scan.doneZones.count)",
         ].joined(separator: "|")
         return Message(title: title, text: session.notice ?? instruction, situation: situation)
@@ -137,6 +137,9 @@ struct ContentView: View {
             if session.isOnTable {
                 return "Drawing on paper? Tap Fit to page, then the picture follows the sheet."
             }
+            if session.zoom.isOn {
+                return "Enlarged. Drag to look around, pinch to zoom."
+            }
             return session.isLocked
                 ? "Locked. Your fingers won't move the picture."
                 : "Drag, pinch and turn the picture with your fingers."
@@ -160,6 +163,9 @@ struct ContentView: View {
                 return look.scan.isAtOpenZone
                     ? "Keep the whole page in view."
                     : "Keep the whole page in view while you move."
+            }
+            if session.zoom.isOn {
+                return "Enlarged. Drag to look around, pinch to zoom."
             }
             if look.isMeasured {
                 return "On the page, \(session.pageSizeText(page))"
@@ -189,7 +195,7 @@ struct ContentView: View {
             case .developer: DeveloperView(session: session)
             case nil where session.isScanning:
                 ScanGuide(model: session.scanModel) { session.skipScan() }
-            case nil: EmptyView()
+            case nil: zoomRow
             }
 
             HStack(spacing: 8) {
@@ -209,6 +215,41 @@ struct ContentView: View {
         .padding(.top, 12)
         .padding(.bottom, 4)
         .background(.black.opacity(0.75))
+    }
+
+    /// Like the zoom buttons in Apple's camera. All but the 0.5 lens only enlarge
+    /// the view, see ViewZoom.
+    private var zoomRow: some View {
+        HStack(spacing: 10) {
+            if PictureSession.hasWideLens {
+                zoomButton("0.5", name: "0.5 lens", isOn: session.usesWideLens) {
+                    session.usesWideLens.toggle()
+                }
+            }
+            ForEach([1, 2, 3], id: \.self) { step in
+                let isOn = Int(session.zoom.scale + 0.01).clamped(to: 1...3) == step
+                zoomButton(
+                    isOn ? "\(scaleText)×" : "\(step)", name: "Enlarge \(step) times", isOn: isOn
+                ) { session.setZoom(CGFloat(step)) }
+            }
+        }
+    }
+
+    private var scaleText: String {
+        let scale = Double(session.zoom.scale)
+        return abs(scale - scale.rounded()) < 0.05 ? String(Int(scale.rounded())) : String(format: "%.1f", scale)
+    }
+
+    private func zoomButton(_ title: String, name: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isOn ? .yellow : .white)
+                .frame(width: isOn ? 40 : 34, height: isOn ? 40 : 34)
+                .background(.white.opacity(0.15), in: Circle())
+        }
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     /// Bright while there is something to place. Once the picture is there it
@@ -323,6 +364,10 @@ struct ContentView: View {
         }
         chosenPhoto = nil // Lets the same photo be picked again.
     }
+}
+
+private extension Int {
+    func clamped(to range: ClosedRange<Int>) -> Int { Swift.min(range.upperBound, Swift.max(range.lowerBound, self)) }
 }
 
 /// The one large button.

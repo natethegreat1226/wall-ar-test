@@ -59,10 +59,46 @@ struct PictureLayout: Codable, Equatable {
 
 /// Which parts of the picture to leave out because a hand is in front of them.
 struct MaskPicture: Equatable {
-    static let width = 128
+    var width = 128
     var height: Int
     /// Row by row from the top left. 255 shows the picture, 0 hides it.
     var pixels: [UInt8]
+
+    /// Leaves out a pen. ARKit already leaves out the hand by itself.
+    init(pen: PenBar, layout: PictureLayout, pictureSize: (width: Float, height: Float)) {
+        width = 256
+        height = min(768, max(8, Int(256 * pictureSize.height / pictureSize.width)))
+        pixels = [UInt8](repeating: 255, count: width * height)
+
+        let cosine = Float(cos(Double(layout.rotation)))
+        let sine = Float(sin(Double(layout.rotation)))
+        // Slightly too large, so that no line of the picture is left on the pen.
+        let solid = pen.halfWidth + 0.0008
+        // At least two pixels, or the edge has stairs on a large picture.
+        let edge = max(0.0012, 2 * pictureSize.width / 256)
+
+        // Only the part around the pen has to be drawn.
+        let ends = [pen.start, pen.end].map { place -> SIMD2<Float> in
+            let x = place.x - layout.right, y = place.y - layout.up
+            return SIMD2((x * cosine + y * sine) / pictureSize.width + 0.5,
+                         0.5 - (y * cosine - x * sine) / pictureSize.height)
+        }
+        let reach = SIMD2((solid + edge) / pictureSize.width, (solid + edge) / pictureSize.height)
+        func range(_ a: Float, _ b: Float, _ reach: Float, _ count: Int) -> Range<Int> {
+            let from = min(Float(count), max(0, (min(a, b) - reach) * Float(count)))
+            let to = min(Float(count), max(0, (max(a, b) + reach) * Float(count) + 1))
+            return Int(from)..<max(Int(from), Int(to))
+        }
+        for row in range(ends[0].y, ends[1].y, reach.y, height) {
+            for column in range(ends[0].x, ends[1].x, reach.x, width) {
+                let x = ((Float(column) + 0.5) / Float(width) - 0.5) * pictureSize.width
+                let y = (0.5 - (Float(row) + 0.5) / Float(height)) * pictureSize.height
+                let place = SIMD2(x * cosine - y * sine + layout.right, x * sine + y * cosine + layout.up)
+                let share = min(1, max(0, (pen.distance(to: place) - solid) / edge))
+                pixels[row * width + column] = UInt8(255 * share * share * (3 - 2 * share))
+            }
+        }
+    }
 
     /// The mask is made for the page (or the watched part of the wall). This
     /// carries it over to the picture, which can lie anywhere on it.
@@ -73,18 +109,18 @@ struct MaskPicture: Equatable {
         layout: PictureLayout,
         pictureSize: (width: Float, height: Float)
     ) {
-        height = min(512, max(8, Int(Float(Self.width) * pictureSize.height / pictureSize.width)))
+        height = min(512, max(8, Int(Float(width) * pictureSize.height / pictureSize.width)))
         pixels = []
-        pixels.reserveCapacity(Self.width * height)
+        pixels.reserveCapacity(width * height)
 
         let cosine = Float(cos(Double(layout.rotation)))
         let sine = Float(sin(Double(layout.rotation)))
         let soft = Self.withSoftEdges(isCovered)
 
         for row in 0..<height {
-            for column in 0..<Self.width {
+            for column in 0..<width {
                 // From the picture's own directions to the page's.
-                let x = ((Float(column) + 0.5) / Float(Self.width) - 0.5) * pictureSize.width
+                let x = ((Float(column) + 0.5) / Float(width) - 0.5) * pictureSize.width
                 let y = (0.5 - (Float(row) + 0.5) / Float(height)) * pictureSize.height
                 let right = x * cosine - y * sine + layout.right
                 let up = x * sine + y * cosine + layout.up

@@ -51,6 +51,9 @@ final class PictureSession: ObservableObject {
     @Published var opacity: Float = 0.7
     @Published var filter = PictureFilter()
     @Published var masksHand = true
+    @Published var zoom = ViewZoom()
+    @Published var usesWideLens = false
+    static let hasWideLens = ProcessInfo.processInfo.arguments.contains("lens")
     @Published var isLocked = false
     @Published var isHidden = false
     @Published var lightIsOn = false
@@ -86,6 +89,7 @@ final class PictureSession: ObservableObject {
             isOnTable = arguments.contains("table")
             return
         }
+        if arguments.contains("lens") { setZoom(2) }
         filter.style = arguments.contains("photo") ? .original : .outline
         let page = Page(
             pose: PicturePose(
@@ -126,6 +130,7 @@ final class PictureSession: ObservableObject {
 
     func start() {}
     func startOver() {}
+    func setZoom(_ scale: CGFloat) { zoom.show(.zero, scale: scale, screen: CGSize(width: 390, height: 800)) }
     func placeOnWall() {}
     func findPage() {}
     func fitToPage() {}

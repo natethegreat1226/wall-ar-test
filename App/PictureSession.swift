@@ -7,7 +7,7 @@ import UIKit
 ///
 /// It brings the parts together: SurfaceFinder finds the wall or table,
 /// SceneBoard holds the picture in the 3D scene, PageWorker finds the paper,
-/// HandWorker finds the hand with its pen, and TestReport keeps notes for the developer view.
+/// PenWorker finds the pen in the hand, and TestReport keeps notes for the developer view.
 @MainActor
 final class PictureSession: ObservableObject {
     enum Mode: String, CaseIterable {
@@ -71,7 +71,8 @@ final class PictureSession: ObservableObject {
     @Published var filter = PictureFilter() {
         didSet { if filter != oldValue { preparePicture() } }
     }
-    /// Leaves out the picture where a hand or its pen is in front of it.
+    /// Leaves out the picture where a hand or its pen is in front of it. ARKit
+    /// does that for the hand, and the picture's own mask for the pen.
     @Published var masksHand = true {
         didSet { if masksHand != oldValue { changeHandMask() } }
     }
@@ -91,7 +92,18 @@ final class PictureSession: ObservableObject {
         didSet { updateDeveloperMarks() }
     }
 
-    var cameraView: UIView { arView }
+    /// What fingers do and how large the camera view is. The camera itself
+    /// never zooms, so the page stays in view for the app.
+    @Published private(set) var zoom = ViewZoom() {
+        didSet { if zoom != oldValue { showZoom() } }
+    }
+    /// The 0.5 lens, which sees more of the table.
+    @Published var usesWideLens = false {
+        didSet { if usesWideLens != oldValue { changeLens() } }
+    }
+
+    /// Holds the camera view, which can be larger than the screen.
+    let cameraView = UIView()
 
     private let arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
     private let board: SceneBoard
@@ -107,11 +119,11 @@ final class PictureSession: ObservableObject {
     /// The latest page look, for the picture in the scene.
     private var look = PageWorker.Output()
     private var lastFrameTime: TimeInterval = 0
-    private let handWorker = HandWorker()
-    private var handWorkerIsBusy = false
-    /// The latest hand, on iPhones with Apple's people detection.
-    private var hand: HandWorker.Output?
-    private var lastHandFrame: TimeInterval = 0
+    private let penWorker = PenWorker()
+    private var penWorkerIsBusy = false
+    /// The latest look for the pen, on iPhones with Apple's people detection.
+    private var penLook: PenWorker.Output?
+    private var lastPenFrame: TimeInterval = 0
     /// Set when the picture was moved on a surface, so the mask has to learn
     /// again. Only for iPhones without Apple's people detection.
     private var maskIsOutdated = false
@@ -163,8 +175,12 @@ final class PictureSession: ObservableObject {
         guard watchTask == nil else { return }
 
         touches.onMove = { [weak self] in self?.movePicture(from: $0, to: $1) }
-        touches.onZoom = { [weak self] in self?.zoomPicture(by: $0) }
+        touches.onZoom = { [weak self] in self?.zoomPicture(by: $0, around: $1) }
         touches.onRotate = { [weak self] in self?.rotatePicture(by: $0) }
+        cameraView.clipsToBounds = true
+        arView.frame = cameraView.bounds
+        arView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cameraView.addSubview(arView)
         touches.install(on: arView)
         arView.layer.addSublayer(handOverlay.layer)
 
@@ -172,6 +188,7 @@ final class PictureSession: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         runCamera()
         updatePicture()
+        log("lenses for AR: \(Self.lensText)")
         watchTask = Task { await watch() }
     }
 
@@ -225,15 +242,16 @@ final class PictureSession: ObservableObject {
         let configuration = ARWorldTrackingConfiguration()
         configuration.planeDetection = [.vertical, .horizontal]
         configuration.initialWorldMap = wallToOpen?.wall.map
+        if usesWideLens, let format = Self.wideFormat {
+            configuration.videoFormat = format
+        }
         // It's always on, also when no mask is used: changing it later would
         // run the session again, and on a bare wall ARKit can lose its place then.
         if Self.canFindPeople {
             configuration.frameSemantics.insert(.personSegmentation)
         }
         arView.session.run(configuration, options: options)
-        // RealityKit would hide the picture behind everything that Apple's
-        // detection finds, shadows included. HandWorker corrects that first.
-        arView.renderOptions.insert(.disablePersonOcclusion)
+        updateAppleMask()
 
         // ARKit switches the light off when it starts, so it's set again after that.
         if lightIsOn {
@@ -243,6 +261,75 @@ final class PictureSession: ObservableObject {
             }
         }
     }
+
+    /// Without depth, because the picture is always behind the hand.
+    private func updateAppleMask() {
+        if masksHand, penLook?.correctedHand == nil {
+            arView.renderOptions.remove(.disablePersonOcclusion)
+        } else {
+            arView.renderOptions.insert(.disablePersonOcclusion)
+        }
+    }
+
+    // MARK: - Lens and zoom
+
+    /// Only some iPhones offer the 0.5 lens for AR.
+    private static let wideFormat = ARWorldTrackingConfiguration.supportedVideoFormats.first {
+        $0.captureDeviceType == .builtInUltraWideCamera
+    }
+    static var hasWideLens: Bool { wideFormat != nil }
+
+    private static var lensText: String {
+        let names = ARWorldTrackingConfiguration.supportedVideoFormats.map { format in
+            let lens = format.captureDeviceType.rawValue.replacingOccurrences(of: "AVCaptureDeviceTypeBuiltIn", with: "")
+            return "\(lens) \(Int(format.imageResolution.width))x\(Int(format.imageResolution.height)) at \(format.framesPerSecond)"
+        }
+        return names.joined(separator: ", ")
+    }
+
+    private func changeLens() {
+        runCamera()
+        log(usesWideLens ? "0.5 lens" : "normal lens")
+    }
+
+    /// Enlarges the view, first of all the pen, or else the picture's middle.
+    func setZoom(_ scale: CGFloat) {
+        let screen = cameraView.bounds.size
+        var place = CGPoint.zero
+        if let target = placeToEnlarge(), !zoom.isOn {
+            place = CGPoint(x: target.x - screen.width / 2, y: target.y - screen.height / 2)
+        } else if zoom.isOn {
+            place = CGPoint(x: -zoom.offset.x / zoom.scale, y: -zoom.offset.y / zoom.scale)
+        }
+        zoom.show(place, scale: scale, screen: screen)
+        if scale > 1 {
+            show(notice: "Only the view is larger. Drag to look around, the app still sees the whole page.")
+        }
+        log("view enlarged \(String(format: "%.1f", zoom.scale)) times")
+    }
+
+    private func placeToEnlarge() -> CGPoint? {
+        guard isPlaced, let frame = arView.session.currentFrame, let pose = board.pose(in: frame) else { return nil }
+        var place = SIMD2(layout.right, layout.up)
+        if mode == .paper, let pen = penLook?.pen {
+            // The end that's closer to the picture's middle is the tip.
+            let ends = [pen.start, pen.end].sorted { length($0 - place) < length($1 - place) }
+            place = ends[0]
+        }
+        guard let point = arView.project(pose.center + pose.right * place.x + pose.up * place.y),
+              arView.bounds.contains(point) else { return nil }
+        return point
+    }
+
+    private func showZoom() {
+        // Around the middle: first larger, then moved.
+        arView.transform = CGAffineTransform(
+            a: zoom.scale, b: 0, c: 0, d: zoom.scale, tx: zoom.offset.x, ty: zoom.offset.y
+        )
+    }
+
+    /// While the view is enlarged or the picture is locked, fingers move the view.
+    private var fingersMoveView: Bool { zoom.isOn || isLocked }
 
     // MARK: - Placing the picture
 
@@ -357,6 +444,7 @@ final class PictureSession: ObservableObject {
 
     private func clearScene() {
         let wasOpening = isOpeningWall
+        zoom = ViewZoom()
         board.remove()
         markedSpot = nil
         guessedWall = nil
@@ -370,13 +458,13 @@ final class PictureSession: ObservableObject {
         lastDrift = nil
         look = PageWorker.Output()
         pageLook = look
-        hand = nil
+        penLook = nil
         updateDeveloperMarks()
 
         sceneNumber += 1
         Task {
             await pageWorker.reset()
-            await handWorker.reset()
+            await penWorker.reset()
         }
 
         if wasOpening {
@@ -465,18 +553,34 @@ final class PictureSession: ObservableObject {
     }
 
     private func movePicture(from start: CGPoint, to end: CGPoint) {
-        guard !isLocked, let from = spot(at: start), let to = spot(at: end) else { return }
+        if fingersMoveView {
+            zoom.move(
+                by: CGPoint(x: (end.x - start.x) * zoom.scale, y: (end.y - start.y) * zoom.scale),
+                screen: cameraView.bounds.size
+            )
+            return
+        }
+        guard let from = spot(at: start), let to = spot(at: end) else { return }
         layout.right += to.right - from.right
         layout.up += to.up - from.up
     }
 
-    private func zoomPicture(by factor: Float) {
-        guard !isLocked, isPlaced else { return }
+    private func zoomPicture(by factor: Float, around point: CGPoint) {
+        if fingersMoveView {
+            let onScreen = arView.convert(point, to: cameraView)
+            let screen = cameraView.bounds.size
+            zoom.enlarge(
+                by: CGFloat(factor),
+                around: CGPoint(x: onScreen.x - screen.width / 2, y: onScreen.y - screen.height / 2), screen: screen
+            )
+            return
+        }
+        guard isPlaced else { return }
         layout.zoom(by: factor)
     }
 
     private func rotatePicture(by angle: Float) {
-        guard !isLocked, isPlaced else { return }
+        guard !fingersMoveView, isPlaced else { return }
         layout.rotate(by: angle)
     }
 
@@ -551,18 +655,18 @@ final class PictureSession: ObservableObject {
         return board.anchorTransform(in: frame).map { mode == .paper ? $0 : $0 * board.transform }
     }
 
-    /// Looks for the hand in every camera picture, so the mask keeps up with it.
-    private func startHandLook(_ frame: ARFrame) {
-        guard masksHand, isPlaced, !handWorkerIsBusy,
+    /// Looks for the pen in every camera picture, so the mask keeps up with it.
+    private func startPenLook(_ frame: ARFrame) {
+        guard masksHand, isPlaced, !penWorkerIsBusy,
               // A hot phone gets a rest.
-              frame.timestamp > lastHandFrame + (lookInterval > 0.1 ? 0.06 : 0),
+              frame.timestamp > lastPenFrame + (lookInterval > 0.1 ? 0.06 : 0),
               let people = frame.segmentationBuffer,
-              let page = mode == .paper ? look.page : watchedWall,
+              let page = mode == .paper ? look.page : pictureOnSurface,
               let origin = placesOrigin(in: frame)
         else { return }
-        lastHandFrame = frame.timestamp
+        lastPenFrame = frame.timestamp
 
-        let input = HandWorker.Input(
+        let input = PenWorker.Input(
             picture: frame.capturedImage,
             people: people,
             camera: CameraView(frame.camera, relativeTo: origin),
@@ -571,15 +675,20 @@ final class PictureSession: ObservableObject {
             isOnPaper: mode == .paper
         )
         let number = sceneNumber
-        handWorkerIsBusy = true
+        penWorkerIsBusy = true
         Task {
-            let output = await handWorker.look(input)
+            let output = await penWorker.look(input)
             if number == sceneNumber, masksHand {
-                hand = output
+                let wasCorrected = penLook?.correctedHand != nil
+                penLook = output
+                if wasCorrected != (output?.correctedHand != nil) {
+                    updateAppleMask()
+                    log(wasCorrected ? "Apple's hand is right again" : "Apple's hand covers bare paper, ours is used")
+                }
                 updateHandMask()
                 showHands()
             }
-            handWorkerIsBusy = false
+            penWorkerIsBusy = false
         }
     }
 
@@ -621,6 +730,22 @@ final class PictureSession: ObservableObject {
             ),
             width: diagonal * 1.1,
             height: diagonal * 1.1
+        )
+    }
+
+    /// The picture's own place on the surface, with a bit around it. The pen is
+    /// looked for there, so its squares are as small as possible.
+    private var pictureOnSurface: Page {
+        let size = pictureSize
+        let cosine = cos(layout.rotation), sine = sin(layout.rotation)
+        return Page(
+            pose: PicturePose(
+                center: Vector(layout.right, layout.up, 0),
+                right: Vector(cosine, sine, 0),
+                up: Vector(-sine, cosine, 0),
+                normal: Vector(0, 0, 1)
+            ),
+            width: size.width * 1.1, height: size.height * 1.1
         )
     }
 
@@ -673,9 +798,7 @@ final class PictureSession: ObservableObject {
 
     private func showHands() {
         if showsDeveloperMarks {
-            handOverlay.show(
-                hand: hand?.covered ?? look.covered, pen: hand?.added, shadow: hand?.shadow
-            )
+            handOverlay.show(hand: penLook?.correctedHand ?? penLook?.people ?? look.covered, pen: penLook?.penSquares)
         }
     }
 
@@ -716,11 +839,12 @@ final class PictureSession: ObservableObject {
     private func restartHandMask() {
         look.covered = nil
         look.people = nil
-        hand = nil
+        penLook = nil
+        updateAppleMask()
         updateHandMask()
         Task {
             await pageWorker.resetHandMask()
-            await handWorker.reset()
+            await penWorker.reset()
         }
     }
 
@@ -728,13 +852,31 @@ final class PictureSession: ObservableObject {
     private static let smallestHand: Float = 0.004
 
     private func updateHandMask() {
-        guard masksHand, let covered = hand?.covered ?? look.covered,
-              (hand?.coveredShare ?? look.coveredShare) > Self.smallestHand
-        else {
+        if Self.canFindPeople {
+            // On a surface, the pen's place is measured from the picture itself.
+            let place = mode == .paper ? layout : PictureLayout()
+            var mask: MaskPicture?
+            if masksHand, let penLook {
+                if var covered = penLook.correctedHand {
+                    if let pen = penLook.penSquares {
+                        covered = zip(covered, pen).map { $0 || $1 }
+                    }
+                    mask = MaskPicture(
+                        isCovered: covered, pageWidth: penLook.page.width, pageHeight: penLook.page.height,
+                        layout: place, pictureSize: pictureSize
+                    )
+                } else {
+                    mask = penLook.pen.map { MaskPicture(pen: $0, layout: place, pictureSize: pictureSize) }
+                }
+            }
+            board.picture.applyMask(mask)
+            return
+        }
+        guard masksHand, let covered = look.covered, look.coveredShare > Self.smallestHand else {
             board.picture.applyMask(nil)
             return
         }
-        let watched = hand?.page ?? look.page ?? watchedWall
+        let watched = look.page ?? watchedWall
         // A watched part of a wall is centred on the picture already.
         var placeOnWatched = layout
         if mode == .surface {
@@ -959,7 +1101,9 @@ final class PictureSession: ObservableObject {
             pageStatus: mode == .paper ? look.status.rawValue : nil,
             handShare: look.handShare,
             pictureState: pictureState(in: frame),
-            people: hand.map { TestClip.packed($0.people) }
+            people: penLook.map { TestClip.packed($0.people) },
+            area: penLook.map { TestClip.numbers(for: $0.page) },
+            pen: penLook?.pen.map { [$0.start.x, $0.start.y, $0.end.x, $0.end.y, $0.halfWidth] }
         )
     }
 
@@ -1026,7 +1170,7 @@ final class PictureSession: ObservableObject {
             }
             if let frame = arView.session.currentFrame {
                 startLook(frame)
-                startHandLook(frame)
+                startPenLook(frame)
                 record(frame)
                 updateHandOverlay(frame)
                 updateScanPhone(frame)
@@ -1160,12 +1304,15 @@ final class PictureSession: ObservableObject {
             return
         }
         // On paper the board's middle is the page's.
-        let watched = look.page ?? watchedWall
-        let middle = look.page == nil ? watched.pose.center : .zero
+        let watched = look.page ?? (Self.canFindPeople ? pictureOnSurface : watchedWall)
+        let place = look.page == nil ? watched.pose : PicturePose(
+            center: .zero, right: Vector(1, 0, 0), up: Vector(0, 1, 0), normal: Vector(0, 0, 1)
+        )
+        func inRoom(_ direction: Vector) -> Vector { pose.right * direction.x + pose.up * direction.y }
         let onScreen = Page(
             pose: PicturePose(
-                center: pose.center + pose.right * middle.x + pose.up * middle.y,
-                right: pose.right, up: pose.up, normal: pose.normal
+                center: pose.center + inRoom(place.center),
+                right: inRoom(place.right), up: inRoom(place.up), normal: pose.normal
             ),
             width: watched.width, height: watched.height
         )
@@ -1254,7 +1401,7 @@ final class PictureSession: ObservableObject {
             "\(picture.name) as \(filter.style.rawValue.lowercased())\(showsGrid && hasPhoto ? " with grid" : "")",
             "\(centimetres(size.width)) x \(centimetres(size.height)) cm",
             "hand mask \(masksHand ? "on" : "off"), changed \(board.picture.maskChanges) times"
-                + (hand.map { String(format: ", %.0f ms", $0.milliseconds) } ?? ""),
+                + (penLook.map { String(format: ", %.0f ms", $0.milliseconds) } ?? ""),
         ]
         if let page = look.page {
             parts.append("page \(pageSizeText(page)) \(look.isMeasured ? "measured" : "estimated")")
@@ -1316,6 +1463,20 @@ private extension UIDevice {
         uname(&system)
         return withUnsafeBytes(of: &system.machine) { bytes in
             String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+}
+
+private extension PenWorker.Output {
+    /// The squares under the pen, for the developer view.
+    var penSquares: [Bool]? {
+        guard let pen else { return nil }
+        let (columns, rows) = (HandMask.columns, HandMask.rows)
+        return (0..<columns * rows).map { square in
+            pen.distance(to: SIMD2(
+                ((Float(square % columns) + 0.5) / Float(columns) - 0.5) * page.width,
+                (0.5 - (Float(square / columns) + 0.5) / Float(rows)) * page.height
+            )) < pen.halfWidth
         }
     }
 }

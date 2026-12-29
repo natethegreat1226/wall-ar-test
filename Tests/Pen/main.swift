@@ -1,6 +1,6 @@
-// Runs the mask for hand and pen on a test clip and saves every result.
+// Runs the pen finding on a test clip and saves every result.
 //
-//   handandpen <clip.json> <frames.nv12> <people.gray> <output file>
+//   pen <clip.json> <frames.nv12> <people.gray> <output file>
 //
 // clip.json comes from Tests/Clip/read-clip.py. The frames are 960 x 720 in
 // colour (ffmpeg -noautorotate -vf scale=960:720 -pix_fmt nv12). People is a
@@ -24,8 +24,9 @@ struct Place {
     func point(_ v: Vector) -> Vector { direction(v) + w }
 }
 
-var mask = HandAndPen()
+var finder = PenFinder()
 var output = Data()
+var lastHand: [Bool] = []
 var times: [Double] = []
 for (index, picture) in clip.pictures.enumerated() {
     guard let anchor = picture.anchor.map(Place.init), let board = picture.board.map(Place.init),
@@ -65,13 +66,22 @@ for (index, picture) in clip.pictures.enumerated() {
             )
             // Clips from version 19 on have the real thing.
             let hand = picture.people.map { TestClip.unpacked($0, count: standIn.count) } ?? standIn
+            lastHand = hand
             let before = Date()
-            mask.update(page: page, image: image, camera: camera, people: hand, time: picture.time)
+            finder.update(page: page, image: image, camera: camera, people: hand, time: picture.time)
             times.append(Date().timeIntervalSince(before) * 1000)
         }
     }
-    // 1 is the hand, 2 the pen, 3 a shadow that Apple took for the hand.
-    output += Data((0..<mask.isCovered.count).map { mask.isAdded[$0] ? 2 : mask.isCovered[$0] ? 1 : mask.isShadow[$0] ? 3 : 0 })
+    // 1 is the hand, 2 the pen, 3 what could have been a pen.
+    output += Data((0..<HandMask.columns * HandMask.rows).map { square in
+        let place = SIMD2(
+            ((Float(square % HandMask.columns) + 0.5) / Float(HandMask.columns) - 0.5) * size[0],
+            (0.5 - (Float(square / HandMask.columns) + 0.5) / Float(HandMask.rows)) * size[1]
+        )
+        if let pen = finder.pen, pen.distance(to: place) < pen.halfWidth { return 2 }
+        let hand = finder.correctedHand ?? lastHand
+        return hand[square] ? 1 : finder.isCandidate[square] ? 3 : 0
+    })
 }
 try output.write(to: URL(fileURLWithPath: arguments[4]))
 times.sort()

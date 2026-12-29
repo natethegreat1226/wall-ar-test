@@ -1,0 +1,569 @@
+import Foundation
+
+/// A pen, seen from above: a straight bar. Places are on the page, measured
+/// from its middle in metres, to the right and up.
+struct PenBar: Equatable {
+    var start: SIMD2<Float>
+    var end: SIMD2<Float>
+    var halfWidth: Float
+
+    var length: Float { distance(start, end) }
+    var direction: SIMD2<Float> { (end - start) / max(0.001, length) }
+
+    func distance(to place: SIMD2<Float>) -> Float {
+        let along = min(length, max(0, dot(place - start, direction)))
+        return distance(place, start + direction * along)
+    }
+
+    private func distance(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { ((a - b) * (a - b)).sum().squareRoot() }
+    private func dot(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { (a * b).sum() }
+}
+
+/// Finds the pen in a hand.
+///
+/// ARKit hides the picture behind the hand by itself, with Apple's people
+/// detection, but it leaves out the pen. So this looks for the pen alone:
+/// something straight that touches the hand and that wasn't on the page before.
+/// Without a hand it only learns how the page looks. A drawing, a ruler or a
+/// shadow isn't a pen: they don't touch the hand, aren't straight, or have the
+/// colour of the page.
+struct PenFinder {
+    static let columns = HandMask.columns
+    static let rows = HandMask.rows
+    private static let count = columns * rows
+
+    /// The pen, if there is one.
+    private(set) var pen: PenBar?
+    /// Apple's detection sometimes takes a whole sheet for a person. Then these
+    /// are the squares where the hand and the pen really are. Nil when it's right.
+    private(set) var correctedHand: [Bool]?
+    /// Squares that could belong to a pen, for the developer view and tests.
+    private(set) var isCandidate = [Bool](repeating: false, count: count)
+
+    /// How each square looks without anything on it. Nil if it was never seen bare.
+    private var known = [HandMask.Tone?](repeating: nil, count: count)
+    /// Outside the hand: how a different square looked, and since when.
+    private var waiting = [Float](repeating: -1, count: count)
+    private var waitingSince = [Double](repeating: 0, count: count)
+    private var light = HandMask.Tone(brightness: 1, blue: 0, red: 0)
+    private var lastHand = -Double.infinity
+    private var lastPen = -Double.infinity
+    /// The hand's colour from the last time that Apple's detection was right.
+    private var handTone: HandMask.Tone?
+    /// How many looks in a row Apple's detection was wrong, and right.
+    private var wrongLooks = 0
+    private var rightLooks = 0
+    /// How many looks in a row found a pen that points elsewhere.
+    private var surprises = 0
+    /// How fast the pen's ends move, in metres a second.
+    private var startSpeed = SIMD2<Float>.zero
+    private var endSpeed = SIMD2<Float>.zero
+
+    private enum Limits {
+        /// Smaller hands are noise, as a share of the page.
+        static let smallestHand = 0.003
+        /// Squares this close to Apple's hand aren't learned.
+        static let rim = 6
+        static let learningSpeed: Float = 0.15
+        /// Colours closer than this are the same.
+        static let sameColor: Float = 0.06
+        /// A shadow leaves at least this share of the light.
+        static let darkestShadow: Float = 0.42
+        /// The same right under the hand.
+        static let darkestUnderHand: Float = 0.2
+        /// Skin is redder than the page, also in its own shadow.
+        static let redOfSkin: Float = 0.05
+        /// Seconds until something new that lies still belongs to the page. A
+        /// resting pen should stay longer than that.
+        static let stillTime = 6.0
+        /// The same when there's no hand.
+        static let stillTimeWithoutHand = 1.0
+        /// The hand or the pen is sometimes missed for a few pictures.
+        static let longestGap = 0.2
+
+        /// This share of a hand can't look exactly like the bare page.
+        static let mostPageInHand: Float = 0.45
+
+        /// How far a pen can stick out of the hand, in metres.
+        static let longestPen: Float = 0.16
+        /// The part of it that must be seen.
+        static let shortestPen: Float = 0.016
+        static let penWidths: ClosedRange<Float> = 0.005...0.018
+        /// How far apart two parts of the same pen can be. Fingers lie between.
+        static let longestHidden: Float = 0.045
+    }
+
+    mutating func update(page: Page, image: ColorImage, camera: CameraView, people applePeople: [Bool], time: Double) {
+        var people = applePeople
+        let tones = HandMask.readSquares(page: page, image: image, camera: camera)
+        let handSize = people.lazy.filter { $0 }.count
+        isCandidate = [Bool](repeating: false, count: Self.count)
+        if time - lastPen > Limits.longestGap { pen = nil }
+
+        guard Double(handSize) > Limits.smallestHand * Double(Self.count) else {
+            if time - lastHand > Limits.longestGap {
+                pen = nil
+                correctedHand = nil
+                (wrongLooks, rightLooks) = (0, 0)
+                learnWithoutHand(tones, time: time)
+            }
+            return
+        }
+        lastHand = time
+        updateLight(tones, distance: Self.distances(to: people, most: Limits.rim + 1))
+        var bare = known.indices.map { known[$0].map(withLight) }
+        if looksLikePage(people, tones: tones, bare: bare) {
+            // The light was judged without the sheet, so do that again.
+            updateLight(tones, distance: nil)
+            bare = known.indices.map { known[$0].map(withLight) }
+            (wrongLooks, rightLooks) = (wrongLooks + 1, 0)
+            people = (0..<Self.count).map { i in
+                guard people[i], let tone = tones[i], let page = bare[i], let handTone else { return false }
+                return Self.isSomethingElse(tone, on: page, hand: handTone) && Self.isSkin(tone, on: page, hand: handTone)
+            }
+            people = Self.withoutSpecks(people)
+        } else {
+            (wrongLooks, rightLooks) = (0, rightLooks + 1)
+            if let tone = Self.typicalTone(tones, in: people) { handTone = tone }
+        }
+        let distance = Self.distances(to: people, most: 90)
+        // What was under the hand from the start is only a guess.
+        let everywhere = Self.filled(bare)
+        let hand = handTone
+
+        var isDifferent = [Bool](repeating: false, count: Self.count)
+        for i in 0..<Self.count {
+            guard let tone = tones[i], let page = everywhere[i] else { continue }
+            // Print moves by a square when the page is found a little beside
+            // its place, so the squares around count too.
+            isDifferent[i] = Self.isSomethingElse(tone, on: page, hand: hand)
+                && !Self.neighbours(of: i).contains { square in
+                    everywhere[square].map { !Self.isSomethingElse(tone, on: $0, hand: hand) } ?? false
+                }
+        }
+        let squareWidth = page.width / Float(Self.columns)
+        let furthest = min(89, Int(Limits.longestPen / squareWidth))
+        for i in 0..<Self.count where isDifferent[i] && !people[i] && distance[i] <= furthest {
+            if let tone = tones[i], let hand, let page = everywhere[i],
+               Self.isSkin(tone, on: page, hand: hand) { continue }
+            isCandidate[i] = true
+        }
+        if let found = findBar(people: people, tones: tones, page: everywhere, distance: distance, size: (page.width, page.height)) {
+            follow(found, time: time)
+        }
+        learnAround(tones, isDifferent: isDifferent, distance: distance, time: time)
+
+        // Not at once, so that the mask doesn't flicker.
+        if wrongLooks >= 2 || (correctedHand != nil && rightLooks < 6) {
+            correctedHand = (0..<Self.count).map { people[$0] || isCandidate[$0] && distance[$0] < 12 }
+        } else {
+            correctedHand = nil
+        }
+    }
+
+    /// Whether most of what should be a person looks exactly like the bare page.
+    private func looksLikePage(_ people: [Bool], tones: [HandMask.Tone?], bare: [HandMask.Tone?]) -> Bool {
+        var known: Float = 0, same: Float = 0, all: Float = 0
+        for i in 0..<Self.count where people[i] {
+            all += 1
+            guard let tone = tones[i], let bare = bare[i] else { continue }
+            known += 1
+            if tone.colorDistance(to: bare) < 0.035, abs(tone.brightness / max(8, bare.brightness) - 1) < 0.25 { same += 1 }
+        }
+        return known > 0.5 * all && same > Limits.mostPageInHand * known
+    }
+
+    /// Where the pen will be a moment after the last look. Until the mask is on
+    /// the screen, a quick pen has moved on.
+    func pen(after delay: Float) -> PenBar? {
+        guard var pen else { return nil }
+        func ahead(_ speed: SIMD2<Float>) -> SIMD2<Float> {
+            // Slow movements are mostly noise.
+            let size = (speed * speed).sum().squareRoot()
+            guard size > 0.03 else { return .zero }
+            return speed * (min(size * delay, 0.008) / size)
+        }
+        pen.start += ahead(startSpeed)
+        pen.end += ahead(endSpeed)
+        return pen
+    }
+
+    // MARK: - The pen
+
+    private mutating func follow(_ found: PenBar, time: Double) {
+        guard let old = pen else {
+            pen = found
+            (startSpeed, endSpeed, surprises, lastPen) = (.zero, .zero, 0, time)
+            return
+        }
+        // A pen doesn't turn a lot from one picture to the next.
+        guard abs((old.direction * found.direction).sum()) > 0.9 || surprises >= 3 else {
+            surprises += 1
+            return
+        }
+        surprises = 0
+        let new = Self.mixed(old, with: found)
+        let passed = Float(max(0.015, time - lastPen))
+        startSpeed += ((new.start - old.start) / passed - startSpeed) * 0.5
+        endSpeed += ((new.end - old.end) / passed - endSpeed) * 0.5
+        pen = new
+        lastPen = time
+    }
+
+    /// Fingers in the shade, which Apple's detection often misses. Their colour
+    /// differs from the page in the same way as the rest of the hand.
+    private static func isSkin(_ tone: HandMask.Tone, on page: HandMask.Tone, hand: HandMask.Tone) -> Bool {
+        let change = SIMD2(tone.red - page.red, tone.blue - page.blue)
+        let skin = SIMD2(hand.red - page.red, hand.blue - page.blue)
+        let size = (change * change).sum().squareRoot()
+        let skinSize = (skin * skin).sum().squareRoot()
+        guard skinSize > 0.05 else { return tone.colorDistance(to: hand) < 0.05 }
+        // A red pen is far redder.
+        return size > 0.3 * skinSize && size < 2.2 * skinSize && (change * skin).sum() > 0.8 * size * skinSize
+    }
+
+    /// Looks for the straight bar that explains the candidates best.
+    private func findBar(
+        people: [Bool], tones: [HandMask.Tone?], page: [HandMask.Tone?], distance: [Int], size: (width: Float, height: Float)
+    ) -> PenBar? {
+        let step = SIMD2(size.width / Float(Self.columns), size.height / Float(Self.rows))
+        func place(_ square: Int) -> SIMD2<Float> {
+            SIMD2((Float(square % Self.columns) + 0.5) * step.x - size.width / 2,
+                  size.height / 2 - (Float(square / Self.columns) + 0.5) * step.y)
+        }
+        func square(at place: SIMD2<Float>) -> Int? {
+            let column = Int(((place.x + size.width / 2) / step.x).rounded(.down))
+            let row = Int(((size.height / 2 - place.y) / step.y).rounded(.down))
+            guard column >= 0, row >= 0, column < Self.columns, row < Self.rows else { return nil }
+            return row * Self.columns + column
+        }
+        /// What lies there. Nil is the page.
+        func kind(at place: SIMD2<Float>) -> Kind? {
+            guard let i = square(at: place) else { return .hidden }
+            return isCandidate[i] ? .candidate : people[i] ? .hidden : nil
+        }
+        let squares = (0..<Self.count).filter { isCandidate[$0] }
+        guard Float(squares.count) * step.x * step.y > Limits.shortestPen * Limits.penWidths.lowerBound else { return nil }
+        let places = squares.map(place)
+
+        var best: (score: Float, bar: PenBar)?
+        for degree in stride(from: Float(0), to: 180, by: 4) {
+            if let found = bar(at: degree, places: places, area: step.x * step.y, kind: kind), found.score > best?.score ?? 0 { best = found }
+        }
+        guard let rough = best else { return nil }
+        let roughAngle = atan2(rough.bar.direction.y, rough.bar.direction.x) * 180 / .pi
+        for change in stride(from: Float(-3), through: 3, by: 1) {
+            if let found = bar(at: roughAngle + change, places: places, area: step.x * step.y, kind: kind), found.score > best!.score { best = found }
+        }
+        guard var bar = best?.bar else { return nil }
+
+        // It must be in the hand, not just beside it.
+        let reach = stride(from: Float(-0.012), through: bar.length + 0.012, by: 0.003)
+        guard reach.contains(where: { along in
+            square(at: bar.start + bar.direction * along).map { distance[$0] <= 2 } ?? false
+        }) else { return nil }
+
+        // A part of it can have the page's colour, such as a white pen on white
+        // paper. It still shows a little: go on while it isn't quite the page.
+        let across = SIMD2(-bar.direction.y, bar.direction.x)
+        func goesOn(at end: SIMD2<Float>) -> Bool {
+            var seen: Float = 0, other: Float = 0
+            for side in stride(from: Float(-0.8), through: 0.8, by: 0.4) {
+                guard let i = square(at: end + across * (side * bar.halfWidth)) else { continue }
+                seen += 1
+                if people[i] || isCandidate[i] {
+                    other += 1
+                } else if let tone = tones[i], let bare = page[i],
+                          abs(tone.brightness / max(8, bare.brightness) - 1) > 0.07 || tone.colorDistance(to: bare) > 0.03 {
+                    other += 1
+                }
+            }
+            return seen > 0 && other > 0.6 * seen
+        }
+        let longest = Limits.longestPen
+        let direction = bar.direction
+        func extended(_ end: SIMD2<Float>, _ direction: SIMD2<Float>) -> SIMD2<Float> {
+            var last = end
+            var length: Float = 0
+            // A few places in between can look just like the page.
+            while distanceBetween(last, end) + bar.length < longest, length < distanceBetween(last, end) + 0.012 {
+                length += 0.003
+                if goesOn(at: end + direction * length) { last = end + direction * length }
+            }
+            return last
+        }
+        func distanceBetween(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { ((a - b) * (a - b)).sum().squareRoot() }
+        bar.end = extended(bar.end, direction)
+        bar.start = extended(bar.start, -direction)
+        return bar
+    }
+
+    private enum Kind { case candidate, hidden }
+
+    /// The best bar in one direction, if there is any. The score is the area it
+    /// explains, minus what lies right beside it.
+    private func bar(at degree: Float, places: [SIMD2<Float>], area: Float, kind: (SIMD2<Float>) -> Kind?) -> (score: Float, bar: PenBar)? {
+        let angle = degree * .pi / 180
+        let direction = SIMD2(cos(angle), sin(angle))
+        let across = SIMD2(-direction.y, direction.x)
+        let bin: Float = 0.001
+        let offsets = places.map { ($0 * across).sum() }
+        let lowest = offsets.min()! - 0.02
+        var counts = [Float](repeating: 0, count: Int((offsets.max()! + 0.02 - lowest) / bin) + 1)
+        for offset in offsets { counts[Int((offset - lowest) / bin)] += 1 }
+        var sums: [Float] = [0]
+        for count in counts { sums.append(sums.last! + count) }
+
+        var best: (score: Float, bar: PenBar)?
+        for width in stride(from: 6, through: 15, by: 3) where counts.count > width + 8 {
+            var top: (score: Float, left: Int) = (0, 0)
+            for left in 4..<(counts.count - width - 4) {
+                let inside = sums[left + width] - sums[left]
+                let beside = sums[left] - sums[left - 4] + sums[left + width + 4] - sums[left + width]
+                if inside - beside > top.score { top = (inside - beside, left) }
+            }
+            guard top.score > 0 else { continue }
+            let from = lowest + Float(top.left) * bin
+            let to = from + Float(width) * bin
+            let found = segment(places, offsets: offsets, direction: direction, across: across, from: from, to: to, area: area, kind: kind)
+            if let found, found.score > best?.score ?? 0 { best = found }
+        }
+        return best
+    }
+
+    /// The longest connected part between two parallel lines.
+    private func segment(
+        _ places: [SIMD2<Float>], offsets: [Float], direction: SIMD2<Float>, across: SIMD2<Float>,
+        from: Float, to: Float, area: Float, kind: (SIMD2<Float>) -> Kind?
+    ) -> (score: Float, bar: PenBar)? {
+        var inside: [(along: Float, offset: Float)] = []
+        for i in places.indices where offsets[i] >= from && offsets[i] < to {
+            inside.append(((places[i] * direction).sum(), offsets[i]))
+        }
+        inside.sort { $0.along < $1.along }
+        // Parts with a gap between them that a finger can explain belong together.
+        var best = inside[0..<0]
+        var start = 0
+        for i in inside.indices.dropFirst() where inside[i].along - inside[i - 1].along > Limits.longestHidden {
+            if i - start > best.count { best = inside[start..<i] }
+            start = i
+        }
+        if inside.count - start > best.count { best = inside[start...] }
+        // Less than half a square centimetre isn't enough to be sure.
+        guard Float(best.count) * area > 0.00005 else { return nil }
+
+        // A few squares at the ends are noise.
+        let low = best[best.startIndex + best.count / 50].along
+        let high = best[best.endIndex - 1 - best.count / 50].along
+        let middle = best.reduce(Float(0)) { $0 + $1.offset } / Float(best.count)
+        let spread = (best.reduce(Float(0)) { $0 + ($1.offset - middle) * ($1.offset - middle) } / Float(best.count)).squareRoot()
+        // The squares of a bar are spread evenly over its width.
+        let halfWidth = spread * 1.732
+        guard high - low > Limits.shortestPen, Limits.penWidths.contains(2 * halfWidth),
+              high - low > 2 * 2 * halfWidth
+        else { return nil }
+
+        // Count again beside this part only: a pen has free sides.
+        var beside: Float = 0
+        for i in places.indices {
+            let away = abs(offsets[i] - middle)
+            let along = (places[i] * direction).sum()
+            if along > low, along < high, away > halfWidth + 0.0015, away < halfWidth + 0.0055 { beside += 1 }
+        }
+        // Between its ends there's only pen, or fingers in front of it.
+        let line = across * middle
+        var seen: Float = 0, page: Float = 0
+        for along in stride(from: low, through: high, by: 0.002) {
+            for side in stride(from: Float(-0.6), through: 0.6, by: 0.6) {
+                switch kind(line + direction * along + across * (side * halfWidth)) {
+                case .candidate: seen += 1
+                case .hidden: break
+                case nil: page += 1
+                }
+            }
+        }
+        let pageArea = page * 0.002 * 2 * halfWidth / 3
+        let score = (Float(best.count) - 1.5 * beside) * area - pageArea
+        guard seen > 2 * page, score > 0.4 * Float(best.count) * area else { return nil }
+        return (score, PenBar(start: line + direction * low, end: line + direction * high, halfWidth: halfWidth))
+    }
+
+    private static func largest(_ change: SIMD2<Float>) -> Float { max(abs(change.x), abs(change.y)) }
+
+    /// Takes the shaking out of a pen that was seen before.
+    private static func mixed(_ old: PenBar?, with new: PenBar) -> PenBar {
+        guard let old else { return new }
+        var new = new
+        if (old.direction * new.direction).sum() < 0 { (new.start, new.end) = (new.end, new.start) }
+        let moved = max(Self.largest(old.start - new.start), Self.largest(old.end - new.end))
+        // A quick pen can't wait.
+        let share = min(1, 0.35 + moved / 0.01)
+        return PenBar(
+            start: old.start + (new.start - old.start) * share,
+            end: old.end + (new.end - old.end) * share,
+            halfWidth: old.halfWidth + (new.halfWidth - old.halfWidth) * 0.2
+        )
+    }
+
+    private static func isSomethingElse(_ tone: HandMask.Tone, on page: HandMask.Tone, hand: HandMask.Tone?) -> Bool {
+        let share = tone.brightness / max(8, page.brightness)
+        let redder = tone.red - page.red
+        guard share > Limits.darkestShadow else {
+            // Right under a hand it's darker still, and the light there comes
+            // from the skin. A pen isn't that red, and skin is redder.
+            guard let hand, share > Limits.darkestUnderHand else { return true }
+            let isLitBySkin = redder > 0.015 && redder < min(0.15, 0.7 * (hand.red - page.red))
+            return !(isLitBySkin && tone.blue < page.blue + 0.01)
+        }
+        if redder > Limits.redOfSkin { return true }
+        // A shadow or glare changes the brightness, but hardly the colour.
+        return tone.colorDistance(to: page) > (share < 1.15 ? Limits.sameColor : 2 * Limits.sameColor)
+    }
+
+    // MARK: - Learning the page
+
+    private mutating func learnWithoutHand(_ tones: [HandMask.Tone?], time: Double) {
+        updateLight(tones, distance: nil)
+        for i in 0..<Self.count {
+            guard let tone = tones[i] else { continue }
+            // It could be a hand that Apple's detection doesn't see yet.
+            if let bare = known[i].map(withLight), Self.isSomethingElse(tone, on: bare, hand: nil) {
+                learnIfStill(tone, at: i, time: time, stillTime: Limits.stillTimeWithoutHand)
+            } else {
+                learn(tone, at: i, speed: 0.3)
+                waiting[i] = -1
+            }
+        }
+    }
+
+    private mutating func learnAround(
+        _ tones: [HandMask.Tone?], isDifferent: [Bool], distance: [Int], time: Double
+    ) {
+        for i in 0..<Self.count where distance[i] > Limits.rim {
+            guard let tone = tones[i] else { continue }
+            guard isDifferent[i] else {
+                waiting[i] = -1
+                // A shadow isn't how the page looks.
+                if let bare = known[i].map(withLight), abs(tone.brightness / max(8, bare.brightness) - 1) > 0.1 { continue }
+                learn(tone, at: i, speed: Limits.learningSpeed)
+                continue
+            }
+            learnIfStill(tone, at: i, time: time, stillTime: Limits.stillTime)
+        }
+    }
+
+    private mutating func learnIfStill(_ tone: HandMask.Tone, at square: Int, time: Double, stillTime: Double) {
+        if waiting[square] < 0 || abs(tone.brightness - waiting[square]) > 0.06 * tone.brightness + 4 {
+            waiting[square] = tone.brightness
+            waitingSince[square] = time
+        } else if time - waitingSince[square] > stillTime {
+            learn(tone, at: square, speed: 1)
+        }
+    }
+
+    private mutating func learn(_ tone: HandMask.Tone, at square: Int, speed: Float) {
+        let now = withoutLight(tone)
+        guard var old = known[square] else {
+            known[square] = now
+            return
+        }
+        old.brightness += (now.brightness - old.brightness) * speed
+        old.blue += (now.blue - old.blue) * speed
+        old.red += (now.red - old.red) * speed
+        known[square] = old
+    }
+
+    /// The camera adjusts its brightness and colours all the time.
+    private mutating func updateLight(_ tones: [HandMask.Tone?], distance: [Int]?) {
+        var brightness: [Float] = [], blue: [Float] = [], red: [Float] = []
+        for i in stride(from: 0, to: Self.count, by: 7) where distance.map({ $0[i] > Limits.rim }) ?? true {
+            guard let tone = tones[i], let known = known[i] else { continue }
+            brightness.append(tone.brightness / max(8, known.brightness))
+            blue.append(tone.blue - known.blue)
+            red.append(tone.red - known.red)
+        }
+        guard brightness.count > 100 else { return }
+        func middle(_ values: [Float], _ part: Float = 0.5) -> Float { values.sorted()[Int(Float(values.count) * part)] }
+        // Shadows of the arm make a part of the page darker, but none of it brighter.
+        light = HandMask.Tone(
+            brightness: max(0.1, middle(brightness, distance == nil ? 0.5 : 0.7)), blue: middle(blue), red: middle(red)
+        )
+    }
+
+    private func withLight(_ tone: HandMask.Tone) -> HandMask.Tone {
+        HandMask.Tone(brightness: tone.brightness * light.brightness, blue: tone.blue + light.blue, red: tone.red + light.red)
+    }
+
+    private func withoutLight(_ tone: HandMask.Tone) -> HandMask.Tone {
+        HandMask.Tone(brightness: tone.brightness / light.brightness, blue: tone.blue - light.blue, red: tone.red - light.red)
+    }
+
+    // MARK: - Squares
+
+    /// The middle one of all colours in the marked squares.
+    private static func typicalTone(_ tones: [HandMask.Tone?], in isMarked: [Bool]) -> HandMask.Tone? {
+        let marked = tones.indices.lazy.filter { isMarked[$0] }.compactMap { tones[$0] }
+        guard marked.count > 20 else { return nil }
+        func middle(_ values: [Float]) -> Float { values.sorted()[values.count / 2] }
+        return HandMask.Tone(
+            brightness: middle(marked.map(\.brightness)), blue: middle(marked.map(\.blue)), red: middle(marked.map(\.red))
+        )
+    }
+
+    /// Squares never seen bare look like the nearest one that was.
+    private static func filled(_ tones: [HandMask.Tone?]) -> [HandMask.Tone?] {
+        guard tones.contains(where: { $0 == nil }) else { return tones }
+        var result = tones
+        var steps = tones.map { $0 == nil ? count : 0 }
+        func take(_ from: Int, _ to: Int) {
+            if steps[from] + 1 < steps[to] {
+                steps[to] = steps[from] + 1
+                result[to] = result[from]
+            }
+        }
+        for i in 0..<count {
+            if i % columns > 0 { take(i - 1, i) }
+            if i >= columns { take(i - columns, i) }
+        }
+        for i in (0..<count).reversed() {
+            if i % columns < columns - 1 { take(i + 1, i) }
+            if i < count - columns { take(i + columns, i) }
+        }
+        return result
+    }
+
+    /// How many squares it is to the nearest marked one. 0 on the marked ones.
+    private static func distances(to isMarked: [Bool], most: Int) -> [Int] {
+        var result = isMarked.map { $0 ? 0 : most }
+        // Once from the top left and once back is enough.
+        for row in 0..<rows {
+            for column in 0..<columns {
+                let i = row * columns + column
+                if column > 0 { result[i] = min(result[i], result[i - 1] + 1) }
+                if row > 0 { result[i] = min(result[i], result[i - columns] + 1) }
+            }
+        }
+        for row in (0..<rows).reversed() {
+            for column in (0..<columns).reversed() {
+                let i = row * columns + column
+                if column < columns - 1 { result[i] = min(result[i], result[i + 1] + 1) }
+                if row < rows - 1 { result[i] = min(result[i], result[i + columns] + 1) }
+            }
+        }
+        return result
+    }
+
+    private static func neighbours(of square: Int) -> [Int] {
+        let (row, column) = (square / columns, square % columns)
+        var result: [Int] = []
+        for y in max(0, row - 1)...min(rows - 1, row + 1) {
+            for x in max(0, column - 1)...min(columns - 1, column + 1) { result.append(y * columns + x) }
+        }
+        return result
+    }
+
+    /// Keeps marked squares with enough others around them.
+    private static func withoutSpecks(_ isMarked: [Bool]) -> [Bool] {
+        isMarked.indices.map { i in isMarked[i] && neighbours(of: i).lazy.filter { isMarked[$0] }.count >= 5 }
+    }
+}
