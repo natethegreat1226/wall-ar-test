@@ -78,7 +78,7 @@ for (index, picture) in clip.pictures.enumerated() {
             ((Float(square % HandMask.columns) + 0.5) / Float(HandMask.columns) - 0.5) * size[0],
             (0.5 - (Float(square / HandMask.columns) + 0.5) / Float(HandMask.rows)) * size[1]
         )
-        if let pen = finder.pen, pen.distance(to: place) < pen.halfWidth { return 2 }
+        if let pen = finder.pen, pen.distance(to: place) < 0 { return 2 }
         let hand = finder.correctedHand ?? lastHand
         return hand[square] ? 1 : finder.isCandidate[square] ? 3 : 0
     })

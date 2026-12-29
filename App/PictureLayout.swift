@@ -73,17 +73,18 @@ struct MaskPicture: Equatable {
         let cosine = Float(cos(Double(layout.rotation)))
         let sine = Float(sin(Double(layout.rotation)))
         // Slightly too large, so that no line of the picture is left on the pen.
-        let solid = pen.halfWidth + 0.0008
+        let margin: Float = 0.0005
         // At least two pixels, or the edge has stairs on a large picture.
-        let edge = max(0.0012, 2 * pictureSize.width / 256)
+        let edge = max(0.001, 2 * pictureSize.width / 256)
 
         // Only the part around the pen has to be drawn.
-        let ends = [pen.start, pen.end].map { place -> SIMD2<Float> in
+        let ends = [pen.tip, pen.end].map { place -> SIMD2<Float> in
             let x = place.x - layout.right, y = place.y - layout.up
             return SIMD2((x * cosine + y * sine) / pictureSize.width + 0.5,
                          0.5 - (y * cosine - x * sine) / pictureSize.height)
         }
-        let reach = SIMD2((solid + edge) / pictureSize.width, (solid + edge) / pictureSize.height)
+        let around = pen.halfWidth + margin + edge
+        let reach = SIMD2(around / pictureSize.width, around / pictureSize.height)
         func range(_ a: Float, _ b: Float, _ reach: Float, _ count: Int) -> Range<Int> {
             let from = min(Float(count), max(0, (min(a, b) - reach) * Float(count)))
             let to = min(Float(count), max(0, (max(a, b) + reach) * Float(count) + 1))
@@ -94,7 +95,7 @@ struct MaskPicture: Equatable {
                 let x = ((Float(column) + 0.5) / Float(width) - 0.5) * pictureSize.width
                 let y = (0.5 - (Float(row) + 0.5) / Float(height)) * pictureSize.height
                 let place = SIMD2(x * cosine - y * sine + layout.right, x * sine + y * cosine + layout.up)
-                let share = min(1, max(0, (pen.distance(to: place) - solid) / edge))
+                let share = min(1, max(0, (pen.distance(to: place) - margin) / edge))
                 pixels[row * width + column] = UInt8(255 * share * share * (3 - 2 * share))
             }
         }

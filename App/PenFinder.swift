@@ -1,22 +1,27 @@
 import Foundation
 
-/// A pen, seen from above: a straight bar. Places are on the page, measured
-/// from its middle in metres, to the right and up.
+/// A pen, seen from above: a straight bar that gets thin at its tip. Places are
+/// on the page, measured from its middle in metres, to the right and up.
 struct PenBar: Equatable {
-    var start: SIMD2<Float>
+    var tip: SIMD2<Float>
     var end: SIMD2<Float>
     var halfWidth: Float
 
-    var length: Float { distance(start, end) }
-    var direction: SIMD2<Float> { (end - start) / max(0.001, length) }
+    /// The part that gets thinner, and half the width of the tip itself.
+    private static let taper: Float = 0.008
+    private static let tipHalfWidth: Float = 0.0015
 
+    var length: Float { distance(tip, end) }
+    var direction: SIMD2<Float> { (end - tip) / max(0.001, length) }
+
+    /// How far a place is from the pen's edge. Negative on the pen.
     func distance(to place: SIMD2<Float>) -> Float {
-        let along = min(length, max(0, dot(place - start, direction)))
-        return distance(place, start + direction * along)
+        let along = min(length, max(0, ((place - tip) * direction).sum()))
+        let width = Self.tipHalfWidth + (halfWidth - Self.tipHalfWidth) * min(1, along / Self.taper)
+        return distance(place, tip + direction * along) - width
     }
 
     private func distance(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { ((a - b) * (a - b)).sum().squareRoot() }
-    private func dot(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { (a * b).sum() }
 }
 
 /// Finds the pen in a hand.
@@ -55,8 +60,9 @@ struct PenFinder {
     private var rightLooks = 0
     /// How many looks in a row found a pen that points elsewhere.
     private var surprises = 0
+    private var turns = 0
     /// How fast the pen's ends move, in metres a second.
-    private var startSpeed = SIMD2<Float>.zero
+    private var tipSpeed = SIMD2<Float>.zero
     private var endSpeed = SIMD2<Float>.zero
 
     private enum Limits {
@@ -183,7 +189,7 @@ struct PenFinder {
             guard size > 0.03 else { return .zero }
             return speed * (min(size * delay, 0.008) / size)
         }
-        pen.start += ahead(startSpeed)
+        pen.tip += ahead(tipSpeed)
         pen.end += ahead(endSpeed)
         return pen
     }
@@ -191,9 +197,10 @@ struct PenFinder {
     // MARK: - The pen
 
     private mutating func follow(_ found: PenBar, time: Double) {
+        var found = found
         guard let old = pen else {
             pen = found
-            (startSpeed, endSpeed, surprises, lastPen) = (.zero, .zero, 0, time)
+            (tipSpeed, endSpeed, surprises, lastPen) = (.zero, .zero, 0, time)
             return
         }
         // A pen doesn't turn a lot from one picture to the next.
@@ -202,9 +209,14 @@ struct PenFinder {
             return
         }
         surprises = 0
+        // It can't be turned around at once either.
+        turns = (old.direction * found.direction).sum() < 0 ? turns + 1 : 0
+        if turns > 0 {
+            if turns < 8 { (found.tip, found.end) = (found.end, found.tip) } else { turns = 0; pen = found; lastPen = time; return }
+        }
         let new = Self.mixed(old, with: found)
         let passed = Float(max(0.015, time - lastPen))
-        startSpeed += ((new.start - old.start) / passed - startSpeed) * 0.5
+        tipSpeed += ((new.tip - old.tip) / passed - tipSpeed) * 0.5
         endSpeed += ((new.end - old.end) / passed - endSpeed) * 0.5
         pen = new
         lastPen = time
@@ -260,7 +272,7 @@ struct PenFinder {
         // It must be in the hand, not just beside it.
         let reach = stride(from: Float(-0.012), through: bar.length + 0.012, by: 0.003)
         guard reach.contains(where: { along in
-            square(at: bar.start + bar.direction * along).map { distance[$0] <= 2 } ?? false
+            square(at: bar.tip + bar.direction * along).map { distance[$0] <= 2 } ?? false
         }) else { return nil }
 
         // A part of it can have the page's colour, such as a white pen on white
@@ -292,9 +304,33 @@ struct PenFinder {
             }
             return last
         }
+        /// How much of the bar's width is filled near one end, from 0 to 1.
+        func fullness(of end: SIMD2<Float>, inwards: SIMD2<Float>) -> Float {
+            var full: Float = 0
+            for along in [Float(0), 0.002, 0.004] {
+                for side in stride(from: Float(-1), through: 1, by: 0.25)
+                where kind(at: end + inwards * along + across * (side * bar.halfWidth)) != nil { full += 1 }
+            }
+            return full / 27
+        }
         func distanceBetween(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { ((a - b) * (a - b)).sum().squareRoot() }
-        bar.end = extended(bar.end, direction)
-        bar.start = extended(bar.start, -direction)
+        // The thinner end is the tip. It isn't made longer, because that would
+        // hide the picture just where the person draws.
+        if fullness(of: bar.end, inwards: -direction) < fullness(of: bar.tip, inwards: direction) {
+            (bar.tip, bar.end) = (bar.end, bar.tip)
+        }
+        bar.end = extended(bar.end, bar.direction)
+        // The bar's sides are found from its whole length, so the tip can lie a
+        // little beside the middle.
+        let last = squares.indices.filter {
+            let along = ((places[$0] - bar.tip) * bar.direction).sum()
+            let aside = abs(((places[$0] - bar.tip) * across).sum())
+            return along > -0.002 && along < 0.004 && aside < bar.halfWidth + 0.002
+        }
+        if last.count > 1 {
+            let aside = last.reduce(Float(0)) { $0 + ((places[$1] - bar.tip) * across).sum() } / Float(last.count)
+            bar.tip += across * aside
+        }
         return bar
     }
 
@@ -385,7 +421,7 @@ struct PenFinder {
         let pageArea = page * 0.002 * 2 * halfWidth / 3
         let score = (Float(best.count) - 1.5 * beside) * area - pageArea
         guard seen > 2 * page, score > 0.4 * Float(best.count) * area else { return nil }
-        return (score, PenBar(start: line + direction * low, end: line + direction * high, halfWidth: halfWidth))
+        return (score, PenBar(tip: line + direction * low, end: line + direction * high, halfWidth: halfWidth))
     }
 
     private static func largest(_ change: SIMD2<Float>) -> Float { max(abs(change.x), abs(change.y)) }
@@ -393,13 +429,11 @@ struct PenFinder {
     /// Takes the shaking out of a pen that was seen before.
     private static func mixed(_ old: PenBar?, with new: PenBar) -> PenBar {
         guard let old else { return new }
-        var new = new
-        if (old.direction * new.direction).sum() < 0 { (new.start, new.end) = (new.end, new.start) }
-        let moved = max(Self.largest(old.start - new.start), Self.largest(old.end - new.end))
+        let moved = max(Self.largest(old.tip - new.tip), Self.largest(old.end - new.end))
         // A quick pen can't wait.
         let share = min(1, 0.35 + moved / 0.01)
         return PenBar(
-            start: old.start + (new.start - old.start) * share,
+            tip: old.tip + (new.tip - old.tip) * share,
             end: old.end + (new.end - old.end) * share,
             halfWidth: old.halfWidth + (new.halfWidth - old.halfWidth) * 0.2
         )

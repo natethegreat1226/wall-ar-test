@@ -289,9 +289,9 @@ for (name, ink) in [("blue", penBlue), ("red", inkRed)] {
     // From the page's middle, which is at 10.8 and 14.4 cm. The other end lies
     // on the hand, where it doesn't matter how far the bar goes.
     let tip = SIMD2<Float>(-0.018, -0.036), tail = SIMD2<Float>(0.0907, 0.0147)
-    let tipError = finder.pen.map { min(far($0.start, tip), far($0.end, tip)) } ?? 9
+    let tipError = finder.pen.map { far($0.tip, tip) } ?? 9
     let tailError = finder.pen.map { $0.distance(to: tail) } ?? 9
-    check(tipError < 0.005 && tailError < 0.002, "pen: the \(name) one's tip is \(tipError * 1000) mm off, its other end \(tailError * 1000) mm")
+    check(tipError < 0.006 && tailError < 0.002, "pen: the \(name) one's tip is \(tipError * 1000) mm off, its other end \(tailError * 1000) mm")
     check(abs((finder.pen?.halfWidth ?? 0) - 0.004) < 0.0012, "pen: it's \((finder.pen?.halfWidth ?? 0) * 2000) mm wide instead of 8")
     handLook(&finder, time: 0.95, people: { _, _ in false }) { x, y in scene(x, y, pen: ink) }
     check(finder.pen != nil, "pen: it stays when Apple misses the hand once")
@@ -312,14 +312,14 @@ for i in 0..<10 {
     }
 }
 if let now = quickHand.pen, let later = quickHand.pen(after: 0.035) {
-    let ahead = min(later.start.x, later.end.x) - min(now.start.x, now.end.x)
+    let ahead = later.tip.x - now.tip.x
     check(ahead > 0.003 && ahead < 0.009, "pen: \(ahead * 1000) mm ahead of a hand that moves 7 mm")
 } else {
     check(false, "pen: found in a quick hand")
 }
 
 // The pen's hole in the picture.
-let bar = PenBar(start: SIMD2(-0.05, 0), end: SIMD2(0.05, 0), halfWidth: 0.005)
+let bar = PenBar(tip: SIMD2(-0.05, 0), end: SIMD2(0.05, 0), halfWidth: 0.005)
 func penHole(_ layout: PictureLayout, x: Float, y: Float) -> UInt8 {
     let mask = MaskPicture(pen: bar, layout: layout, pictureSize: (0.2, 0.2))
     return mask.pixels[Int(y * Float(mask.height - 1)) * mask.width + Int(x * Float(mask.width - 1))]

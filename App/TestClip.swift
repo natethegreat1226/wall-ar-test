@@ -27,7 +27,7 @@ struct TestClip: Codable {
         /// anchor on paper: the middle (3 numbers), the directions to the right
         /// and up (3 each), width and height.
         var area: [Float]?
-        /// The pen's two ends and half its width, from the middle of the area.
+        /// The pen's tip, its other end and half its width, from the middle of the area.
         var pen: [Float]?
     }
 

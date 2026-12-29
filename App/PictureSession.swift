@@ -312,9 +312,7 @@ final class PictureSession: ObservableObject {
         guard isPlaced, let frame = arView.session.currentFrame, let pose = board.pose(in: frame) else { return nil }
         var place = SIMD2(layout.right, layout.up)
         if mode == .paper, let pen = penLook?.pen {
-            // The end that's closer to the picture's middle is the tip.
-            let ends = [pen.start, pen.end].sorted { length($0 - place) < length($1 - place) }
-            place = ends[0]
+            place = pen.tip
         }
         guard let point = arView.project(pose.center + pose.right * place.x + pose.up * place.y),
               arView.bounds.contains(point) else { return nil }
@@ -1103,7 +1101,7 @@ final class PictureSession: ObservableObject {
             pictureState: pictureState(in: frame),
             people: penLook.map { TestClip.packed($0.people) },
             area: penLook.map { TestClip.numbers(for: $0.page) },
-            pen: penLook?.pen.map { [$0.start.x, $0.start.y, $0.end.x, $0.end.y, $0.halfWidth] }
+            pen: penLook?.pen.map { [$0.tip.x, $0.tip.y, $0.end.x, $0.end.y, $0.halfWidth] }
         )
     }
 
@@ -1476,7 +1474,7 @@ private extension PenWorker.Output {
             pen.distance(to: SIMD2(
                 ((Float(square % columns) + 0.5) / Float(columns) - 0.5) * page.width,
                 (0.5 - (Float(square / columns) + 0.5) / Float(rows)) * page.height
-            )) < pen.halfWidth
+            )) < 0
         }
     }
 }
