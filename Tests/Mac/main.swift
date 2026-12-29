@@ -156,6 +156,10 @@ func cameraPicture(_ gray: [UInt8]) -> CVPixelBuffer {
     return picture
 }
 
+private func placeOfMovingPhone(_ step: Int) -> CameraView {
+    camera(angleAround: Float(step) * 3, height: 0.45, distance: 0.3).onItsSide
+}
+
 func testFindingPage() async {
     let truth = pageOnDesk(turn: 8)
     let worker = PageWorker()
@@ -186,17 +190,33 @@ func testFindingPage() async {
     check(covered.coveredShare > 0.1, "page: the arm covers \(Int(covered.coveredShare * 100))%")
     check(covered.status == .following, "page: still followed under the arm")
 
-    // In dim light, ARKit doesn't know the table yet. The phone is on a stand.
-    let early = PageWorker()
+    // In dim light, ARKit doesn't know the table yet. A phone on a stand only
+    // sees how far away a sheet is if it has a standard size.
+    var letter = truth
+    (letter.width, letter.height) = (0.2159, 0.2794)
+    let letterPicture = cameraPicture(film(letter, camera))
+    let onStand = PageWorker()
     var guessed = PageWorker.Output()
     for time in [0, 1, 2] as [TimeInterval] {
-        guessed = await early.look(.init(
-            picture: picture, camera: camera, time: time, job: .find(on: nil), findsHands: false
+        guessed = await onStand.look(.init(
+            picture: letterPicture, camera: camera, time: time, job: .find(on: nil), findsHands: false
         ))
         if time == 0 { check(guessed.page == nil, "page: one look isn't enough without a table") }
     }
-    let error = guessed.page.map { $0.largestCornerDistance(to: truth) * 1000 } ?? .infinity
-    check(error < 5, "page: found without a table, \(error) mm off")
+    let error = guessed.page.map { $0.largestCornerDistance(to: letter) * 1000 } ?? .infinity
+    check(error < 5, "page: found without a table, on a stand, \(error) mm off")
+
+    // A phone that moves finds sheets of any size.
+    let moving = PageWorker()
+    for step in 0..<12 where guessed.page == nil || step == 0 {
+        let place = placeOfMovingPhone(step)
+        guessed = await moving.look(.init(
+            picture: cameraPicture(film(truth, place)), camera: place, time: Double(step) * 0.1,
+            job: .find(on: nil), findsHands: false
+        ))
+    }
+    let movingError = guessed.page.map { $0.largestCornerDistance(to: truth) * 1000 } ?? .infinity
+    check(movingError < 10, "page: found without a table, from a moving phone, \(movingError) mm off")
 }
 
 // MARK: - Recording
