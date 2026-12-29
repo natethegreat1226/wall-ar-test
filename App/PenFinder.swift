@@ -14,11 +14,6 @@ struct PenBar: Equatable {
     var length: Float { distance(tip, end) }
     var direction: SIMD2<Float> { (end - tip) / max(0.001, length) }
 
-    /// How far its ends or sides are from another one's.
-    func movement(from other: PenBar) -> Float {
-        max(distance(tip, other.tip), distance(end, other.end), abs(halfWidth - other.halfWidth))
-    }
-
     /// How far a place is from the pen's edge. Negative on the pen.
     func distance(to place: SIMD2<Float>) -> Float {
         let along = min(length, max(0, ((place - tip) * direction).sum()))
@@ -44,6 +39,15 @@ struct PenFinder {
 
     /// The pen, if there is one.
     private(set) var pen: PenBar?
+    /// How much each square belongs to the pen, from 0 to 1. The picture is hidden
+    /// there. It comes from what the camera sees and not from the straight bar
+    /// above, so it can't jump when the bar's ends are taken for each other.
+    private(set) var cover = [Float](repeating: 0, count: count)
+    /// How fast the pen moves, in metres a second.
+    private var coverSpeed = SIMD2<Float>.zero
+    private var coverMiddle: (place: SIMD2<Float>, count: Float, time: Double)?
+    /// The same before small holes are filled.
+    private var seenCover = [Float](repeating: 0, count: count)
     /// Apple's detection sometimes takes a whole sheet for a person. Then these
     /// are the squares where the hand and the pen really are. Nil when it's right.
     private(set) var correctedHand: [Bool]?
@@ -120,6 +124,12 @@ struct PenFinder {
         isCandidate = [Bool](repeating: false, count: Self.count)
         clearness = [Float](repeating: 0, count: Self.count)
         if time - lastPen > Limits.longestGap { pen = nil }
+        if time - lastHand > Limits.longestGap {
+            cover = [Float](repeating: 0, count: Self.count)
+            seenCover = cover
+            coverMiddle = nil
+            coverSpeed = .zero
+        }
 
         guard Double(handSize) > Limits.smallestHand * Double(Self.count) else {
             if time - lastHand > Limits.longestGap {
@@ -184,6 +194,7 @@ struct PenFinder {
         if let found = findBar(people: people, tones: tones, page: everywhere, distance: distance, size: (page.width, page.height)) {
             follow(found, time: time)
         }
+        updateCover(tones: tones, page: everywhere, people: people, distance: distance, size: (page.width, page.height), time: time)
         learnAround(tones, isDifferent: isDifferent, distance: distance, time: time)
 
         // Not at once, so that the mask doesn't flicker.
@@ -204,6 +215,144 @@ struct PenFinder {
             if tone.colorDistance(to: bare) < 0.035, abs(tone.brightness / max(8, bare.brightness) - 1) < 0.25 { same += 1 }
         }
         return known > 0.5 * all && same > Limits.mostPageInHand * known
+    }
+
+    /// Marks everything that is connected to the hand and has another colour than
+    /// the page. A shadow has the page's colour, only darker, so it doesn't count.
+    /// Neither do white and grey parts of a pen, so those are looked for along
+    /// the pen's line, where hardly any shadow falls.
+    private mutating func updateCover(
+        tones: [HandMask.Tone?], page: [HandMask.Tone?], people: [Bool], distance: [Int],
+        size: (width: Float, height: Float), time: Double
+    ) {
+        var strength = [Float](repeating: 0, count: Self.count)
+        for i in 0..<Self.count where isCandidate[i] {
+            guard let tone = tones[i], let bare = page[i] else { continue }
+            strength[i] = min(1, max(0, (tone.colorDistance(to: bare) - 0.06) / 0.08))
+        }
+        if let line = lineOfPen(strength, distance: distance, size: size) {
+            let across = SIMD2(-line.direction.y, line.direction.x)
+            for i in 0..<Self.count where !people[i] && strength[i] < 1 && distance[i] < 60 {
+                let place = Self.place(of: i, size: size) - line.middle
+                let aside = abs((place * across).sum()), along = abs((place * line.direction).sum())
+                guard aside < line.halfWidth + 0.001, along < Limits.longestPen * 0.7,
+                      let tone = tones[i], let bare = page[i] else { continue }
+                let share = tone.brightness / max(8, bare.brightness)
+                if abs(share - 1) > 0.07 || tone.colorDistance(to: bare) > 0.03 { strength[i] = max(strength[i], 0.9) }
+            }
+        }
+        // A line that was just drawn also touches the pen, but it's thin.
+        let thick = Self.spread(Self.spread(strength.indices.map { people[$0] ? 1 : strength[$0] }, min), max)
+        let nearThick = Self.spread(thick, max)
+        for i in 0..<Self.count { strength[i] = min(strength[i], nearThick[i]) }
+
+        // Only what touches the hand, also across a small gap.
+        var isConnected = [Bool](repeating: false, count: Self.count)
+        var next = (0..<Self.count).filter { strength[$0] > 0.4 && distance[$0] <= 2 }
+        for i in next { isConnected[i] = true }
+        while let square = next.popLast() {
+            let (row, column) = (square / Self.columns, square % Self.columns)
+            for y in max(0, row - 2)...min(Self.rows - 1, row + 2) {
+                for x in max(0, column - 2)...min(Self.columns - 1, column + 2) {
+                    let i = y * Self.columns + x
+                    if !isConnected[i], strength[i] > 0.4 { isConnected[i] = true; next.append(i) }
+                }
+            }
+        }
+        for i in 0..<Self.count {
+            let new = isConnected[i] ? strength[i] : 0
+            // It appears at once and fades away, so single wrong looks don't flicker.
+            seenCover[i] = max(new, seenCover[i] * 0.35)
+            if seenCover[i] < 0.05 { seenCover[i] = 0 }
+        }
+        cover = Self.closed(seenCover)
+        followCover(isConnected, size: size, time: time)
+    }
+
+    private static func place(of square: Int, size: (width: Float, height: Float)) -> SIMD2<Float> {
+        SIMD2(((Float(square % columns) + 0.5) / Float(columns) - 0.5) * size.width,
+              (0.5 - (Float(square / columns) + 0.5) / Float(rows)) * size.height)
+    }
+
+    /// The line through the coloured parts of the pen. Its ends don't matter, so
+    /// it's far steadier than the bar. Nil if they don't lie on a line.
+    private func lineOfPen(
+        _ strength: [Float], distance: [Int], size: (width: Float, height: Float)
+    ) -> (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float)? {
+        var places = strength.indices.filter { strength[$0] > 0.7 && clearness[$0] > 0.5 && distance[$0] < 25 }
+            .map { Self.place(of: $0, size: size) }
+        var result: (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float)?
+        for limit in [Float(0.015), 0.01, 0.01] {
+            guard places.count > 20 else { return nil }
+            let middle = places.reduce(SIMD2<Float>.zero, +) / Float(places.count)
+            var xx: Float = 0, xy: Float = 0, yy: Float = 0
+            for place in places {
+                let d = place - middle
+                xx += d.x * d.x; xy += d.x * d.y; yy += d.y * d.y
+            }
+            let angle = 0.5 * atan2(2 * xy, xx - yy)
+            let direction = SIMD2(cos(angle), sin(angle))
+            let across = SIMD2(-direction.y, direction.x)
+            let long = (xx + yy) / 2 + (((xx - yy) / 2) * ((xx - yy) / 2) + xy * xy).squareRoot()
+            let wide = xx + yy - long
+            guard long > 4 * wide else { return nil }
+            // The squares of a bar are spread evenly over its width.
+            let halfWidth = (wide / Float(places.count)).squareRoot() * 1.732
+            result = (middle, direction, min(Limits.penWidths.upperBound / 2, max(0.005, halfWidth)))
+            places = places.filter { abs((($0 - middle) * across).sum()) < limit }
+        }
+        return result
+    }
+
+    /// Works out how fast the pen moves, from the middle of what's seen of it.
+    private mutating func followCover(_ isPen: [Bool], size: (width: Float, height: Float), time: Double) {
+        var sum = SIMD2<Float>.zero, count: Float = 0
+        for i in 0..<Self.count where isPen[i] {
+            sum += SIMD2(Float(i % Self.columns), -Float(i / Self.columns))
+            count += 1
+        }
+        guard count > 12 else {
+            coverMiddle = nil
+            coverSpeed = .zero
+            return
+        }
+        let place = sum / count * SIMD2(size.width / Float(Self.columns), size.height / Float(Self.rows))
+        // When a finger uncovers a part of it, the middle moves but the pen doesn't.
+        if let last = coverMiddle, time - last.time < Limits.longestGap, time > last.time, abs(count / last.count - 1) < 0.2 {
+            coverSpeed += ((place - last.place) / Float(time - last.time) - coverSpeed) * 0.4
+        } else {
+            coverSpeed *= 0.5
+        }
+        coverMiddle = (place, count, time)
+    }
+
+    /// How far the pen moves on in a moment, until the mask is on the screen.
+    func coverShift(after delay: Float) -> SIMD2<Float> {
+        let speed = (coverSpeed * coverSpeed).sum().squareRoot()
+        // Slow movements are mostly noise.
+        guard speed > 0.03 else { return .zero }
+        return coverSpeed * (min(speed * delay, 0.008) / speed)
+    }
+
+    /// Gives each square the best value around it.
+    private static func spread(_ values: [Float], _ better: (Float, Float) -> Float) -> [Float] {
+        var result = values
+        for i in values.indices {
+            if i % columns > 0 { result[i] = better(result[i], values[i - 1]) }
+            if i % columns < columns - 1 { result[i] = better(result[i], values[i + 1]) }
+        }
+        let old = result
+        for i in values.indices {
+            if i >= columns { result[i] = better(result[i], old[i - columns]) }
+            if i < count - columns { result[i] = better(result[i], old[i + columns]) }
+        }
+        return result
+    }
+
+    /// Fills holes and notches of a few squares, such as glare on the pen.
+    private static func closed(_ values: [Float]) -> [Float] {
+        guard values.contains(where: { $0 > 0 }) else { return values }
+        return spread(spread(spread(spread(values, max), max), min), min)
     }
 
     /// Where the pen will be a moment after the last look. Until the mask is on

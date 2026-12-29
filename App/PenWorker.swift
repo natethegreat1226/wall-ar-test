@@ -20,8 +20,13 @@ actor PenWorker {
     }
 
     struct Output: Sendable {
-        /// Measured from the middle of `page`.
+        /// The straight pen, measured from the middle of `page`. Only tells where
+        /// the pen points.
         var pen: PenBar?
+        /// How much of each square the pen hides, from 0 to 1. This is the mask.
+        var cover: [Float]
+        /// How far the pen has moved on by the time the mask is on the screen.
+        var coverShift: SIMD2<Float>
         /// The squares of the page where Apple's detection sees a hand.
         var people: [Bool]
         /// The squares that must hide the picture while Apple's detection is
@@ -64,7 +69,8 @@ actor PenWorker {
         }
         guard let people else { return nil }
         return Output(
-            pen: finder.pen(after: Self.delay), people: people, correctedHand: finder.correctedHand, page: input.page,
+            pen: finder.pen(after: Self.delay), cover: finder.cover, coverShift: finder.coverShift(after: Self.delay),
+            people: people, correctedHand: finder.correctedHand, page: input.page,
             milliseconds: Date().timeIntervalSince(start) * 1000
         )
     }

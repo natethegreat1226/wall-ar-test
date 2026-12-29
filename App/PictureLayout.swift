@@ -65,39 +65,41 @@ struct MaskPicture: Equatable {
     var pixels: [UInt8]
 
     /// Leaves out a pen. ARKit already leaves out the hand by itself.
-    init(pen: PenBar, layout: PictureLayout, pictureSize: (width: Float, height: Float)) {
+    /// - Parameter shift: how far the pen has moved since `cover` was made.
+    init(
+        cover: [Float], shift: SIMD2<Float> = .zero, pageWidth: Float, pageHeight: Float,
+        layout: PictureLayout, pictureSize: (width: Float, height: Float)
+    ) {
         width = 256
-        height = min(768, max(8, Int(256 * pictureSize.height / pictureSize.width)))
+        height = min(512, max(8, Int(256 * pictureSize.height / pictureSize.width)))
         pixels = [UInt8](repeating: 255, count: width * height)
+        let soft = Self.blurred(cover, times: 1)
+
+        // Only the part around the pen has to be drawn.
+        let columns = HandMask.columns
+        var (first, last, top, bottom) = (columns, -1, HandMask.rows, -1)
+        for i in soft.indices where soft[i] > 0 {
+            first = min(first, i % columns); last = max(last, i % columns)
+            top = min(top, i / columns); bottom = max(bottom, i / columns)
+        }
+        guard last >= first else { return }
 
         let cosine = Float(cos(Double(layout.rotation)))
         let sine = Float(sin(Double(layout.rotation)))
-        // The picture fades in from just inside the pen's edge, so the mask has
-        // soft edges and hides hardly more than the pen.
-        let margin: Float = -0.0005
-        // At least two pixels, or the edge has stairs on a large picture.
-        let edge = max(0.0025, 2 * pictureSize.width / 256)
-
-        // Only the part around the pen has to be drawn.
-        let ends = [pen.tip, pen.end].map { place -> SIMD2<Float> in
-            let x = place.x - layout.right, y = place.y - layout.up
-            return SIMD2((x * cosine + y * sine) / pictureSize.width + 0.5,
-                         0.5 - (y * cosine - x * sine) / pictureSize.height)
-        }
-        let around = pen.halfWidth + margin + edge
-        let reach = SIMD2(around / pictureSize.width, around / pictureSize.height)
-        func range(_ a: Float, _ b: Float, _ reach: Float, _ count: Int) -> Range<Int> {
-            let from = min(Float(count), max(0, (min(a, b) - reach) * Float(count)))
-            let to = min(Float(count), max(0, (max(a, b) + reach) * Float(count) + 1))
-            return Int(from)..<max(Int(from), Int(to))
-        }
-        for row in range(ends[0].y, ends[1].y, reach.y, height) {
-            for column in range(ends[0].x, ends[1].x, reach.x, width) {
+        for row in 0..<height {
+            let y = (0.5 - (Float(row) + 0.5) / Float(height)) * pictureSize.height
+            for column in 0..<width {
                 let x = ((Float(column) + 0.5) / Float(width) - 0.5) * pictureSize.width
-                let y = (0.5 - (Float(row) + 0.5) / Float(height)) * pictureSize.height
-                let place = SIMD2(x * cosine - y * sine + layout.right, x * sine + y * cosine + layout.up)
-                let share = min(1, max(0, (pen.distance(to: place) - margin) / edge))
-                pixels[row * width + column] = UInt8(255 * share * share * (3 - 2 * share))
+                let right = x * cosine - y * sine + layout.right - shift.x
+                let up = x * sine + y * cosine + layout.up - shift.y
+                let squareColumn = (right / pageWidth + 0.5) * Float(HandMask.columns) - 0.5
+                let squareRow = (0.5 - up / pageHeight) * Float(HandMask.rows) - 0.5
+                guard squareColumn > Float(first - 1), squareColumn < Float(last + 1),
+                      squareRow > Float(top - 1), squareRow < Float(bottom + 1) else { continue }
+
+                // Rounds off the squares' corners, so the edge is smooth and soft.
+                let share = min(1, max(0, (Self.coverage(soft, column: squareColumn, row: squareRow) - 0.1) / 0.6))
+                pixels[row * width + column] = UInt8(255 * (1 - share * share * (3 - 2 * share)))
             }
         }
     }
@@ -140,12 +142,21 @@ struct MaskPicture: Equatable {
     /// Rounds off the stairs between the squares, and fades the picture in over
     /// a few of them.
     private static func withSoftEdges(_ isCovered: [Bool]) -> [Float] {
-        let (columns, rows) = (HandMask.columns, HandMask.rows)
-        var values = isCovered.map { Float($0 ? 1 : 0) }
-        guard isCovered.contains(true) else { return values }
+        let values = blurred(isCovered.map { $0 ? 1 : 0 }, times: 2)
+        // A little outside the hand, so that no colour is left on the skin.
+        return values.map { value in
+            let share = min(1, max(0, (value - 0.05) / 0.55))
+            return share * share * (3 - 2 * share)
+        }
+    }
 
-        // The average of three neighbours, twice in both directions.
-        for _ in 0..<2 {
+    /// The average of three neighbours in both directions.
+    private static func blurred(_ start: [Float], times: Int) -> [Float] {
+        let (columns, rows) = (HandMask.columns, HandMask.rows)
+        var values = start
+        guard start.contains(where: { $0 > 0 }) else { return values }
+
+        for _ in 0..<times {
             for (step, isInside) in [(1, { (i: Int) in i % columns > 0 && i % columns < columns - 1 }),
                                      (columns, { (i: Int) in i >= columns && i < columns * (rows - 1) })] {
                 let old = values
@@ -154,11 +165,7 @@ struct MaskPicture: Equatable {
                 }
             }
         }
-        // A little outside the hand, so that no colour is left on the skin.
-        return values.map { value in
-            let share = min(1, max(0, (value - 0.05) / 0.55))
-            return share * share * (3 - 2 * share)
-        }
+        return values
     }
 
     /// Mixes the four squares around a place.

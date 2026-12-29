@@ -25,6 +25,7 @@ struct Place {
 }
 
 var finder = PenFinder()
+let showsBar = ProcessInfo.processInfo.environment["BAR"] != nil
 var output = Data()
 var clearness = Data()
 var lastHand: [Bool] = []
@@ -81,7 +82,8 @@ for (index, picture) in clip.pictures.enumerated() {
             ((Float(square % HandMask.columns) + 0.5) / Float(HandMask.columns) - 0.5) * size[0],
             (0.5 - (Float(square / HandMask.columns) + 0.5) / Float(HandMask.rows)) * size[1]
         )
-        if let pen = finder.pen, pen.distance(to: place) < 0 { return 2 }
+        // BAR shows the straight pen that was looked for, not the mask.
+        if showsBar ? finder.pen.map({ $0.distance(to: place) < 0 }) ?? false : finder.cover[square] > 0.4 { return 2 }
         let hand = finder.correctedHand ?? lastHand
         return hand[square] ? 1 : finder.isCandidate[square] ? 3 : 0
     })

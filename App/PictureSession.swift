@@ -888,27 +888,24 @@ final class PictureSession: ObservableObject {
     /// Smaller patches are noise. Even the tip of a pen covers more of a page.
     private static let smallestHand: Float = 0.004
 
-    private var shownPen: PenBar?
-
     private func updateHandMask() {
         if Self.canFindPeople {
             // On a surface, the pen's place is measured from the picture itself.
             let place = mode == .paper ? layout : PictureLayout()
             var mask: MaskPicture?
-            if penLook?.pen == nil { shownPen = nil }
             if masksHand, let penLook {
-                if var covered = penLook.correctedHand {
-                    if let pen = penLook.penSquares {
-                        covered = zip(covered, pen).map { $0 || $1 }
-                    }
+                if let hand = penLook.correctedHand {
+                    let covered = zip(hand, penLook.penSquares).map { $0 || $1 }
                     mask = MaskPicture(
                         isCovered: covered, pageWidth: penLook.page.width, pageHeight: penLook.page.height,
                         layout: place, pictureSize: pictureSize
                     )
-                } else {
-                    // A pen that only trembles doesn't need a new mask.
-                    if let pen = penLook.pen, shownPen.map({ pen.movement(from: $0) > 0.0004 }) ?? true { shownPen = pen }
-                    mask = shownPen.map { MaskPicture(pen: $0, layout: place, pictureSize: pictureSize) }
+                } else if penLook.cover.contains(where: { $0 > 0 }) {
+                    mask = MaskPicture(
+                        cover: penLook.cover, shift: penLook.coverShift,
+                        pageWidth: penLook.page.width, pageHeight: penLook.page.height,
+                        layout: place, pictureSize: pictureSize
+                    )
                 }
             }
             board.picture.applyMask(mask)
@@ -1513,15 +1510,6 @@ private extension UIDevice {
 }
 
 private extension PenWorker.Output {
-    /// The squares under the pen, for the developer view.
-    var penSquares: [Bool]? {
-        guard let pen else { return nil }
-        let (columns, rows) = (HandMask.columns, HandMask.rows)
-        return (0..<columns * rows).map { square in
-            pen.distance(to: SIMD2(
-                ((Float(square % columns) + 0.5) / Float(columns) - 0.5) * page.width,
-                (0.5 - (Float(square / columns) + 0.5) / Float(rows)) * page.height
-            )) < 0
-        }
-    }
+    /// The squares that the pen hides.
+    var penSquares: [Bool] { cover.map { $0 > 0.4 } }
 }

@@ -72,7 +72,8 @@ panels can't move the picture by accident.
   background, and the hand mask. **Lines** come from a photo or from a drawing.
 - **Hand mask** shows your hand and the pen in it in front of the picture. Apple's
   people detection hides the picture behind the hand. It doesn't know pens, so
-  the app looks for the pen itself, as something straight in that hand.
+  the app hides whatever touches the hand and has another colour than the paper.
+  A shadow has the paper's colour, only darker, so the picture stays visible there.
 - **1, 2 and 3** enlarge the view for fine details. The camera doesn't zoom, so
   the app still sees the whole page. While the view is enlarged, your fingers
   move the view and not the picture. **0.5** changes to the wide lens, on iPhones

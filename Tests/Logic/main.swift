@@ -325,14 +325,36 @@ if let now = quickHand.pen, let later = quickHand.pen(after: 0.035) {
 
 // The pen's hole in the picture.
 let bar = PenBar(tip: SIMD2(-0.05, 0), end: SIMD2(0.05, 0), halfWidth: 0.005)
-func penHole(_ layout: PictureLayout, x: Float, y: Float) -> UInt8 {
-    let mask = MaskPicture(pen: bar, layout: layout, pictureSize: (0.2, 0.2))
+let barCover: [Float] = (0..<HandMask.rows * HandMask.columns).map { square in
+    bar.distance(to: SIMD2(
+        ((Float(square % HandMask.columns) + 0.5) / Float(HandMask.columns) - 0.5) * 0.216,
+        (0.5 - (Float(square / HandMask.columns) + 0.5) / Float(HandMask.rows)) * 0.288
+    )) < 0 ? 1 : 0
+}
+func penHole(_ layout: PictureLayout, x: Float, y: Float, shift: SIMD2<Float> = .zero) -> UInt8 {
+    let mask = MaskPicture(cover: barCover, shift: shift, pageWidth: 0.216, pageHeight: 0.288, layout: layout, pictureSize: (0.2, 0.2))
     return mask.pixels[Int(y * Float(mask.height - 1)) * mask.width + Int(x * Float(mask.width - 1))]
 }
 check(penHole(PictureLayout(), x: 0.3, y: 0.5) == 0 && penHole(PictureLayout(), x: 0.7, y: 0.51) == 0, "pen: the picture is hidden on it")
-check(penHole(PictureLayout(), x: 0.5, y: 0.46) == 255 && penHole(PictureLayout(), x: 0.2, y: 0.5) == 255, "pen: and shows beside it")
+check(penHole(PictureLayout(), x: 0.5, y: 0.44) == 255 && penHole(PictureLayout(), x: 0.2, y: 0.5) == 255, "pen: and shows beside it")
 check(penHole(PictureLayout(rotation: .pi / 2), x: 0.5, y: 0.3) == 0 && penHole(PictureLayout(rotation: .pi / 2), x: 0.3, y: 0.5) == 255, "pen: also in a turned picture")
 check(penHole(PictureLayout(up: 0.05), x: 0.5, y: 0.75) == 0 && penHole(PictureLayout(up: 0.05), x: 0.5, y: 0.5) == 255, "pen: also in a moved picture")
+
+check(penHole(PictureLayout(), x: 0.5, y: 0.4, shift: SIMD2(0, 0.02)) == 0 && penHole(PictureLayout(), x: 0.5, y: 0.5, shift: SIMD2(0, 0.02)) == 255, "pen: ahead of a pen that moves up")
+
+// What's hidden is what the camera sees, not the straight bar.
+var drawing = learned()
+for i in 0..<5 {
+    handLook(&drawing, time: 0.7 + Double(i) / 30, people: isHand) { x, y in
+        // A line was just drawn, up to the pen's tip.
+        x > 5 && x < 9.2 && abs(y - 18) < 0.05 ? penBlue : scene(x, y, pen: penBlue)
+    }
+}
+func isPenHidden(_ x: Float, _ y: Float) -> Bool { drawing.cover[Int(y * 5) * HandMask.columns + Int(x * 5)] > 0.4 }
+check(isPenHidden(10.5, 17.3) && isPenHidden(11.5, 16.8), "pen: it's hidden between its tip and the hand")
+check(!isPenHidden(6, 18) && !isPenHidden(8, 18), "pen: a line that was just drawn isn't hidden")
+check(!isPenHidden(11.5, 14), "pen: a shadow isn't hidden")
+check(emptyHand.cover.filter { $0 > 0.4 }.count < 30, "pen: next to nothing is hidden beside a hand without one, \(emptyHand.cover.filter { $0 > 0.4 }.count) squares")
 
 // Apple's detection takes the whole sheet for a person.
 var wholeSheet = learned()
