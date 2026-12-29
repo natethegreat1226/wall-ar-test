@@ -143,6 +143,26 @@ the hand, and orange the pen.
 These files are in `App`. `project.yml` has the app's settings, and XcodeGen
 makes the Xcode project from it.
 
+## Change the code from a Windows PC
+
+Any editor works, such as Visual Studio Code with the Swift extension. Apple's
+tools only run on a Mac, so GitHub builds the app:
+
+1. Change the files in `App` and push to `main`. A build takes about 5 minutes.
+2. If it fails, open **Actions**, then the red build. The lines with `error:` name
+   the file and the line.
+3. If it works, the new IPA is under **Releases**.
+
+The files without ARKit or RealityKit run on the PC too, with Docker Desktop:
+
+    docker run --rm -v "%cd%:/src" -w /src swift:6.2 Tests/run-linux.sh
+
+(`%cd%` is for the Command Prompt. PowerShell needs `${PWD}` there.)
+
+On the iPhone, **Developer** shows live numbers, **Test clip** records what the
+app saw, and **Report** has the events. `Tests/Pen` and `Tests/Replay` run a test
+clip through the code again.
+
 ## The tests
 
 | Folder | What it checks | Where it runs |
