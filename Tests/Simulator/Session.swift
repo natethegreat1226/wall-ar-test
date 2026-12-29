@@ -31,15 +31,23 @@ struct Session {
     }
 
     let number: Int
+    /// Dim light, other sheets on the table, long pushes, and looking away.
+    let isHard: Bool
     var dice: Dice
     var room: Room
     let isOnStand: Bool
     /// Where the page is pushed to, when, and for how long.
-    let push: (right: Float, up: Float, turn: Float, start: Float, length: Float)?
+    typealias Push = (right: Float, up: Float, turn: Float, start: Float, length: Float)
+    let push: Push?
+    /// More pushes after the first one.
+    private(set) var laterPushes: [Push] = []
+    /// When the phone looks somewhere else.
+    private(set) var glance: ClosedRange<Float>?
     let hasHand: Bool
 
-    init(number: Int) {
+    init(number: Int, isHard: Bool = false) {
         self.number = number
+        self.isHard = isHard
         dice = Dice(state: UInt64(number) &* 7919 &+ 17)
         for _ in 0..<4 { _ = dice.next() }
         room = Room(dice: &dice)
@@ -56,21 +64,41 @@ struct Session {
         } else {
             push = nil
         }
+        if isHard { makeHard() }
     }
 
+    private mutating func makeHard() {
+        room.makeDim(dice: &dice)
+        var time = dice.between(6, 7)
+        for _ in 0..<Int(dice.between(0, 3)) {
+            let distance = 0.01 * Float(pow(15, Double(dice.between(0, 1))))
+            let direction = Double(dice.between(0, 2 * .pi))
+            let length = dice.between(0.3, 2.5)
+            laterPushes.append((
+                distance * Float(cos(direction)), distance * Float(sin(direction)),
+                dice.between(-1, 1) * min(0.6, distance * 5), time, length
+            ))
+            time += length + dice.between(0.5, 2.5)
+        }
+        if dice.chance(0.5) { glance = 1...dice.between(1.5, 2.5) }
+    }
+
+    private var pushes: [Push] { (push.map { [$0] } ?? []) + laterPushes }
+
     private func pagePlace(at time: Float) -> Page {
-        guard let push else { return room.page }
-        let part = min(1, max(0, (time - push.start) / push.length))
-        let done = part * part * (3 - 2 * part)
         var page = room.page
-        page.pose = (Shift(right: push.right, up: push.up, turn: push.turn) * done).applied(to: page.pose)
+        for push in pushes {
+            let part = min(1, max(0, (time - push.start) / push.length))
+            let done = part * part * (3 - 2 * part)
+            page.pose = (Shift(right: push.right, up: push.up, turn: push.turn) * done).applied(to: page.pose)
+        }
         return page
     }
 
     /// Where the hand is, in metres on the page. It draws strokes, rests, and
     /// sometimes leaves. It pushes the paper at its lower right side.
     private func hand(at time: Float, page: Page, phase: Float) -> Hand? {
-        if let push, time > push.start - 0.3, time < push.start + push.length + 0.2 {
+        if pushes.contains(where: { time > $0.start - 0.3 && time < $0.start + $0.length + 0.2 }) {
             return Hand(tip: SIMD2(page.width * 0.42, -page.height * 0.25), isPen: false)
         }
         guard hasHand else { return nil }
@@ -145,9 +173,9 @@ struct Session {
                 max(abs($0.width - room.page.height), abs($0.height - room.page.width))) * 1000
         } ?? .infinity
 
-        // Then somebody draws for eight seconds.
+        // Then somebody draws, normally for eight seconds.
         let begin = time
-        for look in 0..<80 {
+        for look in 0..<((isHard ? 16 : secondsOfDrawing) * 10) {
             let now = Float(look) * 0.1
             time = begin + now
             let page = pagePlace(at: now)
@@ -158,9 +186,18 @@ struct Session {
                     0.012 * Float(cos(Double(now) * 0.9)) - 0.012
                 )
             }
-            let view = camera(from: position, to: target)
+            var aim = target
+            if let glance {
+                // Half a second to look away, and as long to come back.
+                let part = min(1, max(0, min((now - glance.lowerBound) / 0.5, (glance.upperBound + 0.5 - now) / 0.5)))
+                aim += Vector(0.7, 0, -0.3) * part
+            }
+            let view = camera(from: position, to: aim)
             let hand = hand(at: now, page: page, phase: phase)
-            let share = room.film(view, page: page, hand: hand, dice: &dice)
+            // In dim light a picture takes about a thirtieth of a second.
+            let before = pagePlace(at: now - 0.033)
+            let motion = isHard ? length(page.pose.center - before.pose.center) : 0
+            let share = room.film(view, page: page, hand: hand, motion: motion, dice: &dice)
             let seen = measured(view, dice: &dice)
             let clock = Date()
             room.withImage {
@@ -177,22 +214,29 @@ struct Session {
 
         // The push itself and the second after it are judged on their own.
         var back: Float?
-        if let push {
+        for (index, push) in pushes.enumerated() {
             let end = push.start + push.length
-            back = (looks.last { $0.time > end && $0.error > 3 }?.time ?? end) - end
+            let next = index + 1 < pushes.count ? pushes[index + 1].start : .infinity
+            back = max(back ?? 0, (looks.last { $0.time > end && $0.time < next && $0.error > 3 }?.time ?? end) - end)
         }
         let calm = looks.filter { look in
-            guard let push else { return true }
-            return look.time < push.start || look.time > push.start + push.length + 1
+            if let glance, look.time > glance.lowerBound - 0.1, look.time < glance.upperBound + 1.5 { return false }
+            return !pushes.contains { look.time >= $0.start && look.time <= $0.start + $0.length + 1 }
         }.map(\.error).sorted()
+        // While it's pushed, the picture has to stay near the paper.
+        let pushed = looks.filter { look in
+            pushes.contains { look.time >= $0.start && look.time <= $0.start + $0.length }
+        }
+        let lost = pushed.isEmpty ? 0 : pushed.filter { $0.error > 10 }.count * 100 / pushed.count
         let typical = calm[calm.count / 2]
         let most = calm[calm.count * 95 / 100]
-        let pushText = push.map { String(format: "push %.0f mm, back after %.1f s", (Shift(right: $0.right, up: $0.up).size) * 1000, back!) } ?? "no push"
+        let pushText = push.map { String(format: "push %.0f mm, back after %.1f s", (Shift(right: $0.right, up: $0.up).size) * 1000, back!) } ?? String(format: "no push, back after %.1f s", back ?? 0)
         let verdict = typical > 3 || most > 5 ? "BAD " : (back ?? 0) > 1 ? "SLOW" : "ok  "
         let line = String(
             format: "%d %@ typical %.1f, 95%% under %.1f, last %.1f mm, size %.1f mm off, %@, look %.0f ms | ",
             number, verdict, typical, most, looks.last!.error, sizeError, isMeasured ? "measured" : "NOT MEASURED", longestLook
         ) + pushText + " | " + (isOnStand ? "stand" : "held") + (hasHand ? ", hand" : ", no hand") + " | " + room.name
+            + (isHard ? " | \(pushes.count) pushes, off during \(lost)% of them" + (glance == nil ? "" : ", looked away") : "")
         return Result(line: line, isBad: typical > 3 || most > 5)
     }
 

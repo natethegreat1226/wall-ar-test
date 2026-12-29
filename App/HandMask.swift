@@ -8,7 +8,8 @@ struct ColorImage {
     var colorBytesPerRow: Int
 }
 
-/// Finds hands, pens and anything else that lies on top of the page.
+/// Finds hands, pens and anything else that lies on top of the page, on an iPhone
+/// without Apple's people detection. The others use HandAndPen.
 ///
 /// It remembers how every small square of the page looks. A square that
 /// suddenly has another colour is covered. These rules keep it honest, and all
@@ -33,7 +34,7 @@ struct HandMask {
     }
 
     /// Brightness, and how blue and red a colour is compared with its brightness.
-    private struct Tone {
+    struct Tone {
         var brightness: Float
         var blue: Float
         var red: Float
@@ -80,7 +81,7 @@ struct HandMask {
 
     /// Looks at the page in a new picture. `time` is in seconds.
     mutating func update(page: Page, image: ColorImage, camera: CameraView, time: Double) {
-        let tones = readSquares(page: page, image: image, camera: camera)
+        let tones = Self.readSquares(page: page, image: image, camera: camera)
         let isFirstLook = paper == nil
         if isFirstLook {
             // Don't learn the page from a corner of it.
@@ -131,7 +132,7 @@ struct HandMask {
     // MARK: - Reading the picture
 
     /// Reads the colour of every square. Nil is outside the picture.
-    private func readSquares(page: Page, image: ColorImage, camera: CameraView) -> [Tone?] {
+    static func readSquares(page: Page, image: ColorImage, camera: CameraView) -> [Tone?] {
         // The page is flat, so a square's place in the picture follows from
         // three vectors that only need to be worked out once.
         func inCamera(_ direction: Vector) -> Vector {
@@ -143,16 +144,16 @@ struct HandMask {
         }
         let corners = page.corners
         let start = inCamera(corners[0] - camera.position)
-        let toRight = inCamera(corners[1] - corners[0]) / Float(Self.columns)
-        let toBottom = inCamera(corners[3] - corners[0]) / Float(Self.rows)
+        let toRight = inCamera(corners[1] - corners[0]) / Float(columns)
+        let toBottom = inCamera(corners[3] - corners[0]) / Float(rows)
 
         // Four pixels in every square.
         let parts: [(Float, Float)] = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
         let gray = image.gray
-        var result = [Tone?](repeating: nil, count: Self.count)
+        var result = [Tone?](repeating: nil, count: count)
 
-        for row in 0..<Self.rows {
-            for column in 0..<Self.columns {
+        for row in 0..<rows {
+            for column in 0..<columns {
                 var sum = SIMD3<Float>.zero
                 var count: Float = 0
                 for (partX, partY) in parts {
@@ -174,7 +175,7 @@ struct HandMask {
 
                 let mean = sum / count
                 // Divided by the brightness, a colour stays the same in weak light.
-                result[row * Self.columns + column] = Tone(
+                result[row * columns + column] = Tone(
                     brightness: mean.x,
                     blue: 1.772 * mean.y / (mean.x + 20),
                     red: 1.402 * mean.z / (mean.x + 20)

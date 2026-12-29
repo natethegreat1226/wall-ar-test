@@ -16,8 +16,8 @@ actor PageWorker {
         var people: CVPixelBuffer?
 
         enum Job {
-            /// Find a sheet of paper on this surface.
-            case find(on: PicturePose)
+            /// Find a sheet of paper on this table. Nil if ARKit doesn't know one yet.
+            case find(on: PicturePose?)
             /// Follow the sheet that was found.
             case follow
             /// Check that the board is still in place on the wall, and look for
@@ -51,6 +51,7 @@ actor PageWorker {
 
     private let detector = PageDetector()
     private var tracker = PageTracker()
+    private var tableGuess = TableGuess()
     private var wallTracker = WallTracker()
     private var handMask = HandMask()
     private var lastSearch: TimeInterval = 0
@@ -62,6 +63,7 @@ actor PageWorker {
 
     func reset() {
         tracker = PageTracker()
+        tableGuess = TableGuess()
         wallTracker = WallTracker()
         handMask = HandMask()
     }
@@ -86,11 +88,11 @@ actor PageWorker {
         let start = Date()
         var output = Output()
 
-        withImage(of: input.picture) { image in
+        input.picture.withColorImage { image in
             var watched: Page?
             switch input.job {
-            case .find(let surface):
-                findPage(on: surface, input, image.gray)
+            case .find(let table):
+                findPage(on: table, input, image.gray)
             case .follow:
                 followPage(input, image.gray)
                 watched = tracker.page
@@ -129,9 +131,13 @@ actor PageWorker {
         return output
     }
 
-    private func findPage(on surface: PicturePose, _ input: Input, _ image: GrayImage) {
-        for corners in detector.findCorners(in: input.picture) {
-            if let rough = Page(cornerPixels: corners, camera: input.camera, surface: surface),
+    private func findPage(on table: PicturePose?, _ input: Input, _ image: GrayImage) {
+        let sheets = detector.findCorners(in: input.picture)
+        // In dim light, the paper can be seen long before ARKit knows the table.
+        let guess = tableGuess.table(under: sheets, camera: input.camera, time: input.time)
+        guard let table = table ?? guess else { return }
+        for corners in sheets {
+            if let rough = Page(cornerPixels: corners, camera: input.camera, surface: table),
                tracker.start(with: rough, image: image, camera: input.camera) {
                 handMask = HandMask()
                 return
@@ -159,42 +165,14 @@ actor PageWorker {
         imageSize image: GrayImage,
         camera: CameraView
     ) -> [Bool]? {
-        CVPixelBufferLockBaseAddress(people, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(people, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(people) else { return nil }
-
-        return HandMask.squares(
-            on: page,
-            coveredIn: GrayImage(
-                pixels: UnsafePointer(base.assumingMemoryBound(to: UInt8.self)),
-                width: CVPixelBufferGetWidth(people),
-                height: CVPixelBufferGetHeight(people),
-                bytesPerRow: CVPixelBufferGetBytesPerRow(people)
-            ),
-            imageSize: Pixel(Float(image.width), Float(image.height)),
-            camera: camera
-        )
-    }
-
-    /// Gives access to the brightness and the colours of the camera's picture.
-    private func withImage(of picture: CVPixelBuffer, action: (ColorImage) -> Void) {
-        CVPixelBufferLockBaseAddress(picture, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
-        guard CVPixelBufferGetPlaneCount(picture) == 2,
-              let brightness = CVPixelBufferGetBaseAddressOfPlane(picture, 0),
-              let colors = CVPixelBufferGetBaseAddressOfPlane(picture, 1)
-        else { return }
-
-        action(ColorImage(
-            gray: GrayImage(
-                pixels: UnsafePointer(brightness.assumingMemoryBound(to: UInt8.self)),
-                width: CVPixelBufferGetWidthOfPlane(picture, 0),
-                height: CVPixelBufferGetHeightOfPlane(picture, 0),
-                bytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(picture, 0)
-            ),
-            colors: UnsafePointer(colors.assumingMemoryBound(to: UInt8.self)),
-            colorBytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(picture, 1)
-        ))
+        var result: [Bool]?
+        people.withGrayImage {
+            result = HandMask.squares(
+                on: page, coveredIn: $0,
+                imageSize: Pixel(Float(image.width), Float(image.height)), camera: camera
+            )
+        }
+        return result
     }
 }
 

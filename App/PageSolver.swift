@@ -147,11 +147,9 @@ struct PageSolver {
 
         // Turn on the desk, then tilt around the page's two directions.
         let turn = pose.normal * value(2) + pose.right * value(6) + pose.up * value(7)
-        let up = rotated(pose.up, by: turn)
-        let normal = rotated(pose.normal, by: turn)
-        result.pose.up = up
-        result.pose.normal = normal
-        result.pose.right = cross(up, normal)
+        result.pose.up = rotated(pose.up, by: turn)
+        result.pose.normal = rotated(pose.normal, by: turn)
+        result.pose = result.pose.straightened
         return result
     }
 

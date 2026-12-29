@@ -109,6 +109,93 @@ check(Coach.tip(for: .init(isOnPaper: true, light: 900, angle: 35, distance: 0.4
 check(Coach.tip(for: .init(isOnPaper: true, light: nil, angle: 75, distance: 0.4)) != nil, "coach: sees a flat view")
 check(Coach.tip(for: .init(isOnPaper: false, light: 900, angle: 20, distance: 3)) == nil, "coach: a far wall is fine")
 
+// A room that ARKit doesn't recognize again.
+var lostRoom = LostRoom()
+check(lostRoom.update(isLost: true, work: .nothing, time: 1) == .startFresh, "lost room: nothing to lose, so it starts fresh")
+lostRoom = LostRoom()
+check(lostRoom.update(isLost: true, work: .page, time: 1) == .wait, "lost room: a page gets a few seconds")
+check(lostRoom.update(isLost: true, work: .page, time: 4) == .wait, "lost room: still waiting")
+check(lostRoom.update(isLost: true, work: .page, time: 7) == .startFresh, "lost room: then the page is looked for again")
+check(lostRoom.update(isLost: false, work: .wall, time: 8) == .wait, "lost room: found again")
+check(lostRoom.update(isLost: true, work: .wall, time: 9) == .wait, "lost room: the time starts again")
+check(lostRoom.update(isLost: true, work: .wall, time: 20) == .ask, "lost room: a picture on a wall isn't given up")
+
+// A table that ARKit doesn't know yet, worked out from the paper's corners.
+var guessSeed: UInt64 = 5
+func roughly(_ page: Page, _ camera: CameraView) -> [Pixel] {
+    page.corners.compactMap { camera.pixel(of: $0) }.map { pixel in
+        func error() -> Float {
+            guessSeed = guessSeed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Float(guessSeed >> 40) / Float(1 << 24) * 8 - 4 // Vision is about 4 pixels off.
+        }
+        return pixel + Pixel(error(), error())
+    }
+}
+func phone(_ x: Float, _ y: Float, _ z: Float) -> CameraView {
+    let forward = normalized(-Vector(x, y, z))
+    let right = normalized(cross(forward, Vector(0, 1, 0)))
+    return CameraView(
+        position: Vector(x, y, z), right: right, down: cross(forward, right), forward: forward,
+        focalLength: Pixel(1450, 1450), opticalCenter: Pixel(960, 720)
+    )
+}
+for (name, width, height, isStandard) in [
+    ("Letter", 0.2159, 0.2794, true), ("A4", 0.21, 0.297, true), ("A5", 0.148, 0.21, true), ("notebook", 0.17, 0.235, false),
+] as [(String, Float, Float, Bool)] {
+    let sheet = Page(
+        pose: PicturePose(center: .zero, right: Vector(1, 0, 0), up: Vector(0, 0, -1), normal: Vector(0, 1, 0)),
+        width: width, height: height
+    )
+    var worst: Float = 0
+    var firstAnswer = 0
+    for start in 0..<20 {
+        var guess = TableGuess()
+        for i in 0..<30 {
+            let camera = phone(0.05 + 0.01 * Float(i), 0.4 + 0.01 * Float(start), 0.2)
+            if let table = guess.table(under: [roughly(sheet, camera)], camera: camera, time: Double(i) * 0.1) {
+                worst = max(worst, abs(table.center.y))
+                firstAnswer = max(firstAnswer, i)
+                break
+            }
+        }
+    }
+    print("  table guess, \(name): at most \(worst * 1000) mm off, after \(firstAnswer) cm")
+    check(worst < (isStandard ? 0.02 : 0.05) && firstAnswer > 0, "table guess: a phone that moves, \(name)")
+}
+let sheetOnTable = Page(
+    pose: PicturePose(center: .zero, right: Vector(1, 0, 0), up: Vector(0, 0, -1), normal: Vector(0, 1, 0)),
+    width: 0.21, height: 0.297
+)
+let standing = phone(0, 0.4, 0.25)
+var standGuess = TableGuess()
+check(standGuess.table(under: [roughly(sheetOnTable, standing)], camera: standing, time: 0) == nil, "table guess: one look isn't enough")
+check(abs(standGuess.table(under: [roughly(sheetOnTable, standing)], camera: standing, time: 2)?.center.y ?? 1) < 0.02, "table guess: a phone on a stand sees A4")
+
+// Moving a page many times must not stretch it. It once did, on a real phone.
+var movedPose = wall
+var mark = wall
+var movedCamera = CameraView(
+    position: Vector(0, 0, 1), right: Vector(1, 0, 0), down: Vector(0, -1, 0), forward: Vector(0, 0, -1),
+    focalLength: Pixel(1000, 1000), opticalCenter: Pixel(960, 720)
+)
+for i in 0..<3000 {
+    let step = Shift(right: 0.003 * Float(sin(Double(i))), up: 0.002, turn: 0.01 * Float(cos(Double(i) * 1.7)))
+    let moved = step.applied(to: movedPose)
+    mark = mark.carried(from: movedPose, to: moved)
+    movedCamera = movedCamera.carried(from: movedPose, to: moved)
+    movedPose = moved
+    // The marks move it as well, the other way round.
+    let markMoved = step.applied(to: mark)
+    movedPose = movedPose.carried(from: mark, to: markMoved)
+    mark = markMoved
+}
+let lengths = [
+    movedPose.right, movedPose.up, movedPose.normal, mark.right, mark.normal,
+    movedCamera.right, movedCamera.down, movedCamera.forward,
+].map { abs(length($0) - 1) }
+check(lengths.allSatisfy { $0 < 0.00001 }, "moving: after 6000 moves nothing is stretched")
+check(abs(dot(movedPose.right, movedPose.up)) < 0.00001, "moving: the corners are still square")
+
 // The data next to a test clip.
 let clip = TestClip(device: "d", picture: "p", startInReport: 3, pictures: [
     .init(time: 0, tracking: "Good", camera: [1], lens: [1, 1, 0, 0], handShare: 0, pictureState: "shows"),
@@ -131,5 +218,97 @@ check(mapError < 0.01, "red mask: its corners are \(mapError) points off")
 let softMask = MaskPicture(isCovered: rightQuarter, pageWidth: 0.2, pageHeight: 0.2, layout: PictureLayout(), pictureSize: (0.2, 0.2))
 let softRow = softMask.pixels[(softMask.height / 2 * MaskPicture.width)..<((softMask.height / 2 + 1) * MaskPicture.width)]
 check(softRow.filter { $0 > 5 && $0 < 250 }.count >= 3, "mask: the edge fades")
+
+// The hand with its pen. Seen straight from above, 0.5 mm in every pixel.
+struct Paint { var y: UInt8; var blue: UInt8; var red: UInt8 }
+let bare = Paint(y: 180, blue: 120, red: 134)
+let skin = Paint(y: 120, blue: 108, red: 156)
+let shade = Paint(y: 95, blue: 122, red: 133)
+let penBlue = Paint(y: 50, blue: 150, red: 118)
+/// Paints a page of 21.6 x 28.8 cm. The place is given in centimetres from its top left corner.
+func handLook(_ mask: inout HandAndPen, time: Double, people: (Float, Float) -> Bool, paint: (Float, Float) -> Paint) {
+    let (width, height) = (432, 576)
+    var gray = [UInt8](repeating: 0, count: width * height)
+    var colors = [UInt8](repeating: 128, count: width * height / 2)
+    for y in 0..<height {
+        for x in 0..<width {
+            let color = paint(Float(x) / 20, Float(y) / 20)
+            gray[y * width + x] = color.y
+            if y % 2 == 0, x % 2 == 0 {
+                colors[y / 2 * width + x] = color.blue
+                colors[y / 2 * width + x + 1] = color.red
+            }
+        }
+    }
+    let page = Page(pose: PicturePose(center: .zero, right: Vector(1, 0, 0), up: Vector(0, 1, 0), normal: Vector(0, 0, 1)),
+                    width: 0.216, height: 0.288)
+    let camera = CameraView(position: Vector(0, 0, 0.5), right: Vector(1, 0, 0), down: Vector(0, -1, 0), forward: Vector(0, 0, -1),
+                            focalLength: Pixel(1000, 1000), opticalCenter: Pixel(216, 288))
+    let squares = (0..<HandMask.rows * HandMask.columns).map {
+        people((Float($0 % HandMask.columns) + 0.5) / 5, (Float($0 / HandMask.columns) + 0.5) / 5)
+    }
+    gray.withUnsafeBufferPointer { grayBytes in
+        colors.withUnsafeBufferPointer { colorBytes in
+            let image = ColorImage(gray: GrayImage(pixels: grayBytes.baseAddress!, width: width, height: height, bytesPerRow: width),
+                                   colors: colorBytes.baseAddress!, colorBytesPerRow: width)
+            mask.update(page: page, image: image, camera: camera, people: squares, time: time)
+        }
+    }
+}
+func isIn(_ mask: [Bool], _ x: Float, _ y: Float) -> Bool { mask[Int(y * 5) * HandMask.columns + Int(x * 5)] }
+func isHand(_ x: Float, _ y: Float) -> Bool { x > 12 && y > 12 && y < 20 }
+/// Apple's detection also takes 1 cm of shadow around the hand.
+func isSeen(_ x: Float, _ y: Float) -> Bool { x > 11 && y > 11 && y < 21 }
+/// A pen in the hand, a drawn line, and a ruler that lies elsewhere.
+func scene(_ x: Float, _ y: Float) -> Paint {
+    if x > 8, x < 12.5, abs(y - 16) < 0.4 { return penBlue }
+    if isHand(x, y) { return skin }
+    if isSeen(x, y) { return shade }
+    if x < 11, abs(y - 18) < 0.04 { return penBlue }
+    if x < 3, y < 6 { return penBlue }
+    return bare
+}
+var handMask = HandAndPen()
+for i in 0..<20 { handLook(&handMask, time: Double(i) / 30, people: { _, _ in false }, paint: { _, _ in bare }) }
+handLook(&handMask, time: 0.7, people: { _, _ in false }, paint: scene)
+check(!handMask.isCovered.contains(true), "hand: nothing is hidden while Apple sees no hand")
+handLook(&handMask, time: 0.73, people: isSeen, paint: scene)
+check(isIn(handMask.isCovered, 16, 16), "hand: it's in the mask")
+check(isIn(handMask.isCovered, 9, 16) && isIn(handMask.isAdded, 9, 16), "hand: its pen is in the mask")
+check(!isIn(handMask.isCovered, 16, 11.5) && isIn(handMask.isShadow, 16, 11.5), "hand: its shadow isn't")
+check(!isIn(handMask.isCovered, 1, 3), "hand: a ruler that doesn't touch it isn't")
+check(!isIn(handMask.isCovered, 5, 18), "hand: a drawn line isn't")
+handLook(&handMask, time: 0.8, people: { _, _ in false }, paint: scene)
+check(isIn(handMask.isCovered, 9, 16), "hand: the mask stays when Apple misses a picture")
+for i in 0..<10 { handLook(&handMask, time: 0.85 + Double(i) / 30, people: { _, _ in false }, paint: scene) }
+check(!handMask.isCovered.contains(true), "hand: the mask is gone soon after the hand")
+handLook(&handMask, time: 1.2, people: isSeen, paint: scene)
+check(isIn(handMask.isCovered, 9, 16), "hand: a pen isn't learned in a moment without a hand")
+// Wood in the colour of skin: then Apple's hand stays as it is.
+handMask = HandAndPen()
+let wood = Paint(y: 130, blue: 109, red: 155)
+for i in 0..<20 { handLook(&handMask, time: Double(i) / 30, people: { _, _ in false }, paint: { _, _ in wood }) }
+handLook(&handMask, time: 1, people: isSeen) { x, y in isHand(x, y) ? skin : wood }
+check(zip(handMask.isCovered, (0..<HandMask.rows * HandMask.columns).map {
+    isSeen((Float($0 % HandMask.columns) + 0.5) / 5, (Float($0 / HandMask.columns) + 0.5) / 5)
+}).allSatisfy { $0 == $1 }, "hand: on wood like skin, Apple's hand is kept whole")
+
+// Apple's hand in a test clip.
+let someSquares = (0..<HandMask.rows * HandMask.columns).map { $0 % 7 == 0 || $0 % 11 == 3 }
+check(TestClip.unpacked(TestClip.packed(someSquares), count: someSquares.count) == someSquares, "clip: the hand comes out as it went in")
+
+// Reports stay when the app is closed.
+let reportFolder = FileManager.default.temporaryDirectory.appendingPathComponent("reports-\(UUID())")
+let firstStart = Date(timeIntervalSince1970: 1_000_000.4)
+var keeper = ReportKeeper(folder: reportFolder)
+keeper.keep(startedAt: firstStart, length: 5, isLast: true) { Data("short".utf8) }
+keeper.keep(startedAt: firstStart, length: 25, isLast: true) { Data("one".utf8) }
+keeper.keep(startedAt: firstStart, length: 600, isLast: true) { Data("two".utf8) }
+check(keeper.earlier.isEmpty, "reports: the running one isn't an earlier one")
+keeper = ReportKeeper(folder: reportFolder) // The app was closed.
+check(keeper.earlier.count == 1 && (try? Data(contentsOf: keeper.earlier[0].file)) == Data("two".utf8), "reports: the last state is kept")
+for i in 1...7 { keeper.keep(startedAt: firstStart + Double(i) * 1000, length: 30, isLast: true) { Data("x".utf8) } }
+check(ReportKeeper(folder: reportFolder).earlier.count == ReportKeeper.mostReports, "reports: only the latest are kept")
+try? FileManager.default.removeItem(at: reportFolder)
 
 exit(failures == 0 ? 0 : 1)

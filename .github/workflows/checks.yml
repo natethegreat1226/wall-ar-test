@@ -5,6 +5,10 @@ name: Checks
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "One Mac job to run: pages, drawing or screens. Empty runs all."
+        default: ""
   push:
     branches: [main]
     paths: ["App/**", "Tests/**", "project.yml", ".github/workflows/checks.yml"]
@@ -22,7 +26,7 @@ jobs:
       - run: Tests/run-linux.sh
 
   pages:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (inputs.only == '' || inputs.only == 'pages')
     runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
@@ -31,7 +35,7 @@ jobs:
 
   # The Intel Macs at GitHub have no graphics chip that RealityKit can use.
   drawing:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (inputs.only == '' || inputs.only == 'drawing')
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -39,7 +43,7 @@ jobs:
       - run: Tests/Mac/run.sh drawing
 
   screens:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (inputs.only == '' || inputs.only == 'screens')
     runs-on: macos-15
     timeout-minutes: 20
     steps:

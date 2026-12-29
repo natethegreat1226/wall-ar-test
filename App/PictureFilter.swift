@@ -42,6 +42,8 @@ struct PictureFilter: Equatable, Codable {
         case outline = "Lines"
         /// A few flat grays, as artists do before shading.
         case tones = "Tones"
+
+        var hasLines: Bool { self == .drawing || self == .outline }
     }
 
     var style = Style.original

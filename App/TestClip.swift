@@ -20,9 +20,12 @@ struct TestClip: Codable {
         var handShare: Float
         /// Whether the picture could be seen, such as "shows" or "hidden".
         var pictureState: String
+        /// Where Apple's detection saw a hand. One bit for every square of
+        /// HandMask, row by row, on the page or the watched part of a surface.
+        var people: Data?
     }
 
-    var version = 2
+    var version = 3
     var device: String
     var picture: String
     /// Seconds in the report at which the clip began.
@@ -30,6 +33,18 @@ struct TestClip: Codable {
     /// The text report from the end of the clip.
     var report = ""
     var pictures: [Picture] = []
+
+    /// Eight squares in every byte, the first one in the highest bit.
+    static func packed(_ squares: [Bool]) -> Data {
+        var bytes = [UInt8](repeating: 0, count: (squares.count + 7) / 8)
+        for i in squares.indices where squares[i] { bytes[i / 8] |= 128 >> UInt8(i % 8) }
+        return Data(bytes)
+    }
+
+    static func unpacked(_ data: Data, count: Int) -> [Bool] {
+        let bytes = [UInt8](data)
+        return (0..<count).map { $0 / 8 < bytes.count && bytes[$0 / 8] & (128 >> UInt8($0 % 8)) != 0 }
+    }
 
     /// Clips stop by themselves after this many seconds, so they stay easy to send.
     static let longest: TimeInterval = 30

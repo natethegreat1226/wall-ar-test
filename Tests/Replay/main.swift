@@ -69,7 +69,13 @@ let wasMeasured: Bool = {
     return events[found..<start].contains { $0.contains("page measured") }
 }()
 
-let fitter = PageFitter()
+/// Whether the page needs the faint edges. The app doesn't record that.
+let isSensitive = ProcessInfo.processInfo.environment["SENSITIVE"] != nil
+let fitter = {
+    var fitter = PageFitter()
+    fitter.finder.isSensitive = isSensitive
+    return fitter
+}()
 var tracker = PageTracker()
 var log = ""
 var searchTimes: [Double] = []
@@ -84,7 +90,7 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
         let image = GrayImage(pixels: start, width: width, height: height, bytesPerRow: width)
 
         if tracker.page == nil, wasMeasured {
-            tracker = PageTracker(knownPage: recorded)
+            tracker = PageTracker(knownPage: recorded, isSensitive: isSensitive)
         } else if tracker.page == nil {
             // Rough corners, as Vision finds them on the phone.
             var rough = recorded

@@ -64,7 +64,18 @@ extension PicturePose {
             right: new.direction(right, from: old),
             up: new.direction(up, from: old),
             normal: new.direction(normal, from: old)
-        )
+        ).straightened
+    }
+
+    /// The same pose with its three directions exactly at right angles and of
+    /// length 1. Every calculation is off by a tiny bit, and that would add up
+    /// until the picture is stretched.
+    var straightened: PicturePose {
+        var result = self
+        result.up = normalized(up)
+        result.normal = normalized(normal - result.up * dot(normal, result.up))
+        result.right = cross(result.up, result.normal)
+        return result
     }
 }
 

@@ -134,8 +134,9 @@ struct WallTracker {
     /// Compares the wall with what it looked like.
     /// - Parameter camera: the camera's place relative to the board. The board
     ///   lies at the origin, with x to the right and y up.
+    /// - Parameter learns: false while it isn't sure that the board is in its place.
     /// - Returns: how the board should move on the wall, if at all.
-    mutating func look(image: GrayImage, camera: CameraView) -> Shift? {
+    mutating func look(image: GrayImage, camera: CameraView, learns: Bool = true) -> Shift? {
         lookNumber += 1
         matchCount = 0
         uniqueMatchCount = 0
@@ -155,7 +156,7 @@ struct WallTracker {
         }
 
         let isInPlace = wall.map { $0.shift.size < 0.0015 } ?? (provenCount < Limits.fewestMatches)
-        if isInPlace {
+        if isInPlace, learns {
             learnDirections(from: matches, image: image, camera: camera)
             if lookNumber % 5 == 1 {
                 learnPatches(image: image, camera: camera)

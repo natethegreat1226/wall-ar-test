@@ -26,9 +26,8 @@ struct Shift {
     func applied(to pose: PicturePose) -> PicturePose {
         var result = pose
         result.center += pose.right * right + pose.up * up
-        result.up = normalized(pose.up - pose.right * turn)
-        result.right = cross(result.up, pose.normal)
-        return result
+        result.up = pose.up - pose.right * turn
+        return result.straightened
     }
 
     static func combine(_ a: Shift, _ b: Shift, _ action: (Float, Float) -> Float) -> Shift {
