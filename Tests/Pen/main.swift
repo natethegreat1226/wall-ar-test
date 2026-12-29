@@ -45,9 +45,16 @@ for (index, picture) in clip.pictures.enumerated() {
         opticalCenter: Pixel(picture.lens[2], picture.lens[3]) / 2
     )
     // On a wall the app watches a bit more than the picture.
-    let size = picture.page ?? [0.245, 0.245]
+    let area = picture.area
+    let size = area.map { [$0[9], $0[10]] } ?? picture.page ?? [0.245, 0.245]
     let page = Page(
-        pose: PicturePose(
+        pose: area.map { n in
+            let right = Vector(n[3], n[4], n[5]), up = Vector(n[6], n[7], n[8])
+            return PicturePose(
+                center: anchor.point(Vector(n[0], n[1], n[2])), right: anchor.direction(right),
+                up: anchor.direction(up), normal: anchor.direction(cross(right, up))
+            )
+        } ?? PicturePose(
             center: anchor.point(board.w), right: anchor.direction(board.x),
             up: anchor.direction(board.y), normal: anchor.direction(board.z)
         ), width: size[0], height: size[1]

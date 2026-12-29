@@ -356,6 +356,28 @@ check(!isPenHidden(6, 18) && !isPenHidden(8, 18), "pen: a line that was just dra
 check(!isPenHidden(11.5, 14), "pen: a shadow isn't hidden")
 check(emptyHand.cover.filter { $0 > 0.4 }.count < 30, "pen: next to nothing is hidden beside a hand without one, \(emptyHand.cover.filter { $0 > 0.4 }.count) squares")
 
+// A black pen with a tip of grey metal. Neither has a colour of its own.
+let black = Paint(y: 20, blue: 128, red: 128)
+let metal = Paint(y: 120, blue: 128, red: 128)
+for (name, people) in [("around it", isSeen), ("and on it", isHand)] {
+    var finder = learned()
+    for i in 0..<5 {
+        handLook(&finder, time: 0.7 + Double(i) / 30, people: people) { x, y in scene(x, y, pen: x < 12 ? metal : black) }
+    }
+    func isHidden(_ x: Float, _ y: Float) -> Bool { finder.cover[Int(y * 5) * HandMask.columns + Int(x * 5)] > 0.4 }
+    check(isHidden(10, 17.6) && isHidden(11.5, 16.8), "pen: a grey tip is hidden, with Apple's hand \(name)")
+    check(isHidden(17, 14.3), "pen: a black barrel is hidden, with Apple's hand \(name)")
+    check(!isHidden(8, 18.3) && !isHidden(11.5, 14), "pen: paper and shadow beside a black pen aren't, with Apple's hand \(name)")
+}
+// Apple's detection leaves out the fingers that hold the pen.
+var missedFinger = learned()
+for i in 0..<5 {
+    handLook(&missedFinger, time: 0.7 + Double(i) / 30, people: { x, y in isSeen(x, y) && x > 14 }) { x, y in scene(x, y, pen: penBlue) }
+}
+check([(13, 14), (13, 19), (10.5, 17.3)].allSatisfy { missedFinger.cover[Int($0.1 * 5) * HandMask.columns + Int($0.0 * 5)] > 0.4 },
+      "pen: fingers that Apple leaves out are hidden, and the tip beyond them")
+check(missedFinger.cover[70 * HandMask.columns + 57] < 0.4, "pen: their shadow isn't")
+
 // Apple's detection takes the whole sheet for a person.
 var wholeSheet = learned()
 for i in 0..<5 { handLook(&wholeSheet, time: 0.7 + Double(i) / 30, people: isSeen) { x, y in scene(x, y, pen: penBlue) } }

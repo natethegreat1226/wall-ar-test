@@ -74,6 +74,8 @@ panels can't move the picture by accident.
   people detection hides the picture behind the hand. It doesn't know pens, so
   the app hides whatever touches the hand and has another colour than the paper.
   A shadow has the paper's colour, only darker, so the picture stays visible there.
+  Black is darker than any shadow, so black pens are found too, and grey tips lie
+  on the pen's line. Fingers that Apple's detection leaves out are added.
 - **1, 2 and 3** enlarge the view for fine details. The camera doesn't zoom, so
   the app still sees the whole page. While the view is enlarged, your fingers
   move the view and not the picture. **0.5** changes to the wide lens, on iPhones
@@ -179,5 +181,6 @@ clip through the code again.
 
 None of them can test ARKit itself. That needs a real iPhone.
 
-A push to `main` that changes the app starts the build and the Linux tests at
-GitHub. The Mac tests are started by hand: **Actions > Checks > Run workflow**.
+A push to `main` that changes the app starts the build at GitHub, unless the
+commit's message has `[skip ci]`. The tests there are started by hand, to save
+minutes: **Actions > Checks > Run workflow**.

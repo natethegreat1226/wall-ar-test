@@ -43,11 +43,18 @@ struct PenFinder {
     /// there. It comes from what the camera sees and not from the straight bar
     /// above, so it can't jump when the bar's ends are taken for each other.
     private(set) var cover = [Float](repeating: 0, count: count)
+    /// The direction of the line through the pen when it was last clear.
+    private var lineDirection: SIMD2<Float>?
+    private var lineTime = -Double.infinity
     /// How fast the pen moves, in metres a second.
     private var coverSpeed = SIMD2<Float>.zero
     private var coverMiddle: (place: SIMD2<Float>, count: Float, time: Double)?
     /// The same before small holes are filled.
     private var seenCover = [Float](repeating: 0, count: count)
+    /// Squares as dark as a black pen, without the red of a gap between fingers.
+    private var isBlack = [Bool](repeating: false, count: count)
+    /// Squares with the colour of the hand that Apple's detection left out.
+    private var isFinger = [Bool](repeating: false, count: count)
     /// Apple's detection sometimes takes a whole sheet for a person. Then these
     /// are the squares where the hand and the pen really are. Nil when it's right.
     private(set) var correctedHand: [Bool]?
@@ -95,6 +102,11 @@ struct PenFinder {
         static let colorInHand: Float = 0.15
         /// Darker squares in the hand are gaps between the fingers.
         static let darkestInHand: Float = 0.2
+        /// Darker than any shadow, as a share of the page's brightness.
+        static let black: Float = 0.25
+        /// A black pen stays black, but a dark gap between fingers glows red:
+        /// the most redness, as a share of the way from the page to the skin.
+        static let redOfBlack: Float = 0.4
         /// With this much colour, it's surely a pen.
         static let clearColor: Float = 0.3
         /// Seconds until something new that lies still belongs to the page. A
@@ -174,9 +186,24 @@ struct PenFinder {
         }
         let squareWidth = page.width / Float(Self.columns)
         let furthest = min(89, Int(Limits.longestPen / squareWidth))
-        for i in 0..<Self.count where isDifferent[i] && distance[i] <= furthest {
+        isBlack = [Bool](repeating: false, count: Self.count)
+        isFinger = isBlack
+        // A dark table or drawing can seem to move by a few squares.
+        let darkestNear = Self.spread(Self.spread(Self.spread(everywhere.map { $0?.brightness ?? 0 }, min), min), min)
+        for i in 0..<Self.count where distance[i] <= furthest {
             guard let tone = tones[i], let page = everywhere[i] else { continue }
-            if let hand, Self.isSkin(tone, on: page, hand: hand) { continue }
+            if let hand, darkestNear[i] > 60, tone.brightness < Limits.black * page.brightness,
+               tone.red - page.red < Limits.redOfBlack * (hand.red - page.red), tone.colorDistance(to: page) < 0.2 {
+                isBlack[i] = true
+                isCandidate[i] = true
+                clearness[i] = 1
+                continue
+            }
+            guard isDifferent[i] else { continue }
+            if let hand, Self.isSkin(tone, on: page, hand: hand) {
+                isFinger[i] = !people[i] && Self.isClearSkin(tone, on: page, hand: hand)
+                continue
+            }
             let share = tone.brightness / max(8, page.brightness)
             if people[i] {
                 // The gaps between fingers are dark, but have the skin's colour.
@@ -228,19 +255,50 @@ struct PenFinder {
         var strength = [Float](repeating: 0, count: Self.count)
         for i in 0..<Self.count where isCandidate[i] {
             guard let tone = tones[i], let bare = page[i] else { continue }
-            strength[i] = min(1, max(0, (tone.colorDistance(to: bare) - 0.06) / 0.08))
+            strength[i] = isBlack[i] ? 1 : min(1, max(0, (tone.colorDistance(to: bare) - 0.06) / 0.08))
         }
-        if let line = lineOfPen(strength, distance: distance, size: size) {
+        let remembered = time - lineTime < 0.5 ? lineDirection : time == lastPen ? pen?.direction : nil
+        let line = lineOfPen(strength, distance: distance, size: size, remembered: remembered)
+        if let line, line.isSure { (lineDirection, lineTime) = (line.direction, time) }
+        if let line {
             let across = SIMD2(-line.direction.y, line.direction.x)
+            // Where the hand lies on the line, in millimetres along it.
+            var handOnLine = [Bool](repeating: false, count: 400)
+            for i in 0..<Self.count where people[i] || isFinger[i] {
+                let place = Self.place(of: i, size: size) - line.middle
+                let along = Int((place * line.direction).sum() * 1000) + 200
+                if abs((place * across).sum()) < 0.003, along >= 1, along < 399 {
+                    for near in along - 1...along + 1 { handOnLine[near] = true }
+                }
+            }
             for i in 0..<Self.count where !people[i] && strength[i] < 1 && distance[i] < 60 {
                 let place = Self.place(of: i, size: size) - line.middle
                 let aside = abs((place * across).sum()), along = abs((place * line.direction).sum())
-                guard aside < line.halfWidth + 0.001, along < Limits.longestPen * 0.7,
+                // The direction isn't exact, so far away it can be a bit beside it.
+                guard aside < line.halfWidth + 0.001 + 0.08 * along, along < Limits.longestPen * 0.7,
                       let tone = tones[i], let bare = page[i] else { continue }
                 let share = tone.brightness / max(8, bare.brightness)
-                if abs(share - 1) > 0.07 || tone.colorDistance(to: bare) > 0.03 { strength[i] = max(strength[i], 0.9) }
+                if aside >= line.halfWidth + 0.001 {
+                    // There, only bare metal counts: a shadow at a finger has some of the skin's red.
+                    guard distance[i] < 14, abs(share - 1) > 0.15, tone.red < bare.red + 0.015 else { continue }
+                }
+                // A white pen on white paper can look just like the page. With
+                // the hand on both sides, it's surely the pen.
+                let millimetre = Int((place * line.direction).sum() * 1000) + 200
+                let isBack = handOnLine[max(0, millimetre - 20)..<max(0, min(400, millimetre))].contains(true)
+                    && handOnLine[min(400, max(0, millimetre))..<min(400, max(0, millimetre + 20))].contains(true)
+                if isBack || abs(share - 1) > 0.07 || tone.colorDistance(to: bare) > 0.03 { strength[i] = max(strength[i], 0.9) }
             }
         }
+        // Black alone could also be a dark drawing, so it must lie on the line.
+        for i in 0..<Self.count where isBlack[i] {
+            let isOnLine = line.map {
+                abs(((Self.place(of: i, size: size) - $0.middle) * SIMD2(-$0.direction.y, $0.direction.x)).sum()) < $0.halfWidth + 0.002
+            }
+            if isOnLine != true { strength[i] = 0 }
+        }
+        // Fingers that Apple's detection missed. The pen's tip often touches only them.
+        for i in 0..<Self.count where isFinger[i] { strength[i] = 1 }
         // A line that was just drawn also touches the pen, but it's thin.
         let thick = Self.spread(Self.spread(strength.indices.map { people[$0] ? 1 : strength[$0] }, min), max)
         let nearThick = Self.spread(thick, max)
@@ -277,31 +335,56 @@ struct PenFinder {
     /// The line through the coloured parts of the pen. Its ends don't matter, so
     /// it's far steadier than the bar. Nil if they don't lie on a line.
     private func lineOfPen(
-        _ strength: [Float], distance: [Int], size: (width: Float, height: Float)
-    ) -> (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float)? {
-        var places = strength.indices.filter { strength[$0] > 0.7 && clearness[$0] > 0.5 && distance[$0] < 25 }
-            .map { Self.place(of: $0, size: size) }
-        var result: (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float)?
-        for limit in [Float(0.015), 0.01, 0.01] {
-            guard places.count > 20 else { return nil }
-            let middle = places.reduce(SIMD2<Float>.zero, +) / Float(places.count)
-            var xx: Float = 0, xy: Float = 0, yy: Float = 0
-            for place in places {
-                let d = place - middle
-                xx += d.x * d.x; xy += d.x * d.y; yy += d.y * d.y
-            }
-            let angle = 0.5 * atan2(2 * xy, xx - yy)
-            let direction = SIMD2(cos(angle), sin(angle))
-            let across = SIMD2(-direction.y, direction.x)
-            let long = (xx + yy) / 2 + (((xx - yy) / 2) * ((xx - yy) / 2) + xy * xy).squareRoot()
-            let wide = xx + yy - long
-            guard long > 4 * wide else { return nil }
-            // The squares of a bar are spread evenly over its width.
-            let halfWidth = (wide / Float(places.count)).squareRoot() * 1.732
-            result = (middle, direction, min(Limits.penWidths.upperBound / 2, max(0.005, halfWidth)))
-            places = places.filter { abs((($0 - middle) * across).sum()) < limit }
+        _ strength: [Float], distance: [Int], size: (width: Float, height: Float), remembered: SIMD2<Float>?
+    ) -> (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float, isSure: Bool)? {
+        let strong = strength.indices.filter { strength[$0] > 0.7 && clearness[$0] > 0.5 && distance[$0] < 25 }
+        // The longest part gives the direction. Other dark or coloured things
+        // near a hand, such as the table at the page's edge, would bend the line.
+        var best: (score: Float, line: (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float))?
+        for part in parts(of: strong, places: []) where part.count > 15 {
+            let squares = part.map { strong[$0] }
+            guard squares.contains(where: { distance[$0] <= 2 }) else { continue }
+            guard let line = Self.line(through: squares.map { Self.place(of: $0, size: size) }) else { continue }
+            let score = Float(squares.count) / max(1, line.halfWidth / 0.006)
+            if score > best?.score ?? 0 { best = (score, line) }
         }
-        return result
+        guard var result = best?.line else {
+            // Too little of it is seen, but a pen doesn't turn much in a moment.
+            let largest = parts(of: strong, places: []).filter { part in part.contains { distance[strong[$0]] <= 2 } }
+                .max { $0.count < $1.count }
+            guard let remembered, let largest, largest.count > 8 else { return nil }
+            let middle = largest.reduce(SIMD2<Float>.zero) { $0 + Self.place(of: strong[$1], size: size) } / Float(largest.count)
+            return (middle, remembered, 0.005, false)
+        }
+        let all = strong.map { Self.place(of: $0, size: size) }
+        for limit in [Float(0.008), 0.007] {
+            let near = all.filter {
+                let place = $0 - result.middle
+                return abs((place * SIMD2(-result.direction.y, result.direction.x)).sum()) < limit
+                    && abs((place * result.direction).sum()) < Limits.longestPen * 0.7
+            }
+            guard near.count > 20, let line = Self.line(through: near) else { return nil }
+            result = line
+        }
+        return (result.middle, result.direction, min(Limits.penWidths.upperBound / 2, max(0.005, result.halfWidth)), true)
+    }
+
+    /// The line along something long. Nil if it isn't long.
+    private static func line(
+        through places: [SIMD2<Float>]
+    ) -> (middle: SIMD2<Float>, direction: SIMD2<Float>, halfWidth: Float)? {
+        let middle = places.reduce(SIMD2<Float>.zero, +) / Float(places.count)
+        var xx: Float = 0, xy: Float = 0, yy: Float = 0
+        for place in places {
+            let d = place - middle
+            xx += d.x * d.x; xy += d.x * d.y; yy += d.y * d.y
+        }
+        let angle = 0.5 * atan2(2 * xy, xx - yy)
+        let long = (xx + yy) / 2 + (((xx - yy) / 2) * ((xx - yy) / 2) + xy * xy).squareRoot()
+        let wide = xx + yy - long
+        guard long > 4 * wide else { return nil }
+        // The squares of a bar are spread evenly over its width.
+        return (middle, SIMD2(cos(angle), sin(angle)), (wide / Float(places.count)).squareRoot() * 1.732)
     }
 
     /// Works out how fast the pen moves, from the middle of what's seen of it.
@@ -406,8 +489,18 @@ struct PenFinder {
         let size = (change * change).sum().squareRoot()
         let skinSize = (skin * skin).sum().squareRoot()
         guard skinSize > 0.05 else { return tone.colorDistance(to: hand) < 0.05 }
+        // A shadow next to a hand is lit by the skin, so it has a little of its colour.
+        if size <= 0.3 * skinSize {
+            return tone.brightness < 0.85 * page.brightness && (change * skin).sum() > 0.85 * size * skinSize
+        }
         // A red pen is far redder.
-        return size > 0.3 * skinSize && size < 2.2 * skinSize && (change * skin).sum() > 0.8 * size * skinSize
+        return size < 2.2 * skinSize && (change * skin).sum() > 0.8 * size * skinSize
+    }
+
+    /// Surely a finger, and not a shadow that's lit by one.
+    private static func isClearSkin(_ tone: HandMask.Tone, on page: HandMask.Tone, hand: HandMask.Tone) -> Bool {
+        tone.colorDistance(to: page) > 0.6 * hand.colorDistance(to: page)
+            && tone.brightness > 0.06 * page.brightness
     }
 
     /// Looks for the straight bar that explains the candidates best.

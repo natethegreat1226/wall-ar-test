@@ -1,6 +1,6 @@
-# Checks what can be checked without an iPhone. The Linux tests run on every
-# change. The Mac tests only run when started by hand (Actions > Checks > Run
-# workflow), because a private repository has few free Mac minutes a month.
+# Checks what can be checked without an iPhone. Only runs when started by hand
+# (Actions > Checks > Run workflow), because a private repository has few free
+# minutes a month. Tests/run-linux.sh runs the Linux tests anywhere else.
 name: Checks
 
 on:
@@ -9,9 +9,6 @@ on:
       only:
         description: "One Mac job to run: pages, drawing or screens. Empty runs all."
         default: ""
-  push:
-    branches: [main]
-    paths: ["App/**", "Tests/**", "project.yml", ".github/workflows/checks.yml"]
 
 permissions:
   contents: read
