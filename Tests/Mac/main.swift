@@ -74,6 +74,18 @@ func halfRedImage() -> CGImage {
     return context.makeImage()!
 }
 
+/// Only the upper left quarter is red, so a turned or mirrored picture is noticed.
+func quarterRedImage() -> CGImage {
+    let context = CGContext(
+        data: nil, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: 128, width: 128, height: 128))
+    return context.makeImage()!
+}
+
 /// Covers the upper or the lower half of the page.
 func halfMask(coversTop: Bool) -> MaskPicture {
     MaskPicture(
@@ -117,6 +129,27 @@ func testDrawing() throws {
     picture.applyMask(nil)
     let restored = try studio.color(x: 0.3, y: 0.7)
     check(restored.x > 180, "mask: removing it shows everything again, \(restored)")
+
+    // The page's edges cut the picture off at the left and above.
+    let quarter = quarterRedImage()
+    let part: [SIMD2<Float>] = [[-0.2, -0.4], [0.4, -0.4], [0.4, 0.2], [-0.2, 0.2]]
+    for isCropped in [false, true] {
+        let name = isCropped ? "crop" : "whole"
+        picture.show(quarter, size: [0.8, 0.8], part: isCropped ? part : nil, opacity: 1)
+        let red = try studio.color(x: 0.4, y: 0.4)
+        check(red.x > 180 && red.z < 90, "\(name): the red quarter is in its place, \(red)")
+        let below = try studio.color(x: 0.4, y: 0.6)
+        let right = try studio.color(x: 0.6, y: 0.4)
+        check(below.x < 60 && right.x < 60, "\(name): not turned or mirrored, \(below) \(right)")
+        let left = try studio.color(x: 0.15, y: 0.4)
+        let above = try studio.color(x: 0.4, y: 0.2)
+        check((left.x < 60) == isCropped && (above.x < 60) == isCropped, "\(name): the edges, \(left) \(above)")
+        picture.applyMask(halfMask(coversTop: true))
+        let hidden = try studio.color(x: 0.4, y: 0.4)
+        check(hidden.x < 60, "\(name): the hand mask still fits, \(hidden)")
+        picture.applyMask(nil)
+    }
+    picture.show(halfRedImage(), size: [0.8, 0.8], opacity: 1)
 
     // A moving hand changes the mask with every camera picture.
     for i in 0..<1200 {
