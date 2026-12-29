@@ -72,3 +72,45 @@ final class ReportKeeper {
         }.sorted { $0.startedAt > $1.startedAt }
     }
 }
+
+/// Keeps the last few recordings on the phone, so that starting a new one or
+/// closing the app doesn't lose them.
+struct RecordingKeeper {
+    struct Saved: Equatable {
+        var file: URL
+        var savedAt: Date
+        var isTimeLapse: Bool
+    }
+
+    static let mostRecordings = 6
+
+    var folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Recordings", isDirectory: true)
+
+    /// Moves a finished video here and removes the oldest ones. If that fails,
+    /// the video stays where it is.
+    func keep(_ video: URL) -> URL {
+        let place = folder.appendingPathComponent(video.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: video, to: place)
+        } catch {
+            return video
+        }
+        for old in saved.filter({ $0.file.lastPathComponent != place.lastPathComponent }).dropFirst(Self.mostRecordings - 1) {
+            try? FileManager.default.removeItem(at: old.file)
+        }
+        return place
+    }
+
+    /// The newest first.
+    var saved: [Saved] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.contentModificationDateKey]
+        )) ?? []
+        return files.filter { $0.pathExtension == "mp4" }.map { file in
+            let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            return Saved(file: file, savedAt: date ?? .distantPast, isTimeLapse: file.lastPathComponent.hasPrefix("time-lapse"))
+        }.sorted { $0.savedAt > $1.savedAt }
+    }
+}

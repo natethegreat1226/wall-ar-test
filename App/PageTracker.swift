@@ -56,6 +56,8 @@ struct PageTracker {
     /// How the paper is curled.
     private var outline = PageOutlineShape()
     private var lastLean = -Double.infinity
+    private var lastLongerLook = -Double.infinity
+    private var longerSheetSeen: Page?
     /// The plane that was measured. The paper can lie a little askew to it.
     private var measuredPlane: PicturePose?
 
@@ -139,6 +141,9 @@ struct PageTracker {
         /// Clear edges win if they're this much closer to the rough page than faint ones.
         static let closerToRough: Float = 0.6
         static let mismatchOfFaintSheet: Float = 1.5
+        /// A sheet that sticks out this far was found at its full length.
+        static let farFromRough: Float = 0.02
+        static let longerInterval = 0.3
         /// How far off the table's height can be, as ARKit knows it.
         static let heightError: Float = 0.01
         /// A size that is off by more than this was a wrong first fit.
@@ -245,12 +250,52 @@ struct PageTracker {
                     && abs(dot(sheet.page.pose.center - rough.pose.center, rough.pose.normal)) < Limits.heightError
             }
             .min { $0.mismatch < $1.mismatch }
+            ?? longerSheet(than: rough, by: fitter, image: image, camera: camera)
+        if let standard, standard.page.largestCornerDistance(to: rough) > Limits.farFromRough {
+            return (standard.page, true)
+        }
         guard let fitted = standard ?? fitter.sighting(
             of: rough, image: image, camera: camera, freedom: .placeAndSize
         ), abs(fitted.page.width / rough.width - 1) < Limits.startSizeError,
               abs(fitted.page.height / rough.height - 1) < Limits.startSizeError
         else { return nil }
         return (fitted.page, standard != nil)
+    }
+
+    /// Looks for the whole sheet again as long as the page has an unusual size,
+    /// because the first picture may not have shown all of it.
+    private mutating func findLongerSheet(image: GrayImage, camera: CameraView, time: Double) -> Bool {
+        guard let page, time - lastLongerLook >= Limits.longerInterval else { return false }
+        lastLongerLook = time
+        guard let sheet = longerSheet(than: page, by: fitter, image: image, camera: camera) else {
+            longerSheetSeen = nil
+            return false
+        }
+        // One picture can be wrong, so it has to be the same sheet twice.
+        guard let seen = longerSheetSeen, seen.largestCornerDistance(to: sheet.page) < Limits.farFromRough / 2 else {
+            longerSheetSeen = sheet.page
+            return false
+        }
+        longerSheetSeen = nil
+        hasStandardSize = true
+        move(to: sheet.page, time: time)
+        lastSeen = time
+        scan = PageScan()
+        return true
+    }
+
+    /// A standard sheet of which only a part was found, because of tape on its
+    /// corners or a printed line. All four sides of the whole sheet must show.
+    private func longerSheet(
+        than rough: Page, by fitter: PageFitter, image: GrayImage, camera: CameraView
+    ) -> PageFitter.Sighting? {
+        fitter.longerSheets(than: rough, image: image, camera: camera)
+            .filter { sheet in
+                sheet.showsAllSides && sheet.points >= Limits.pointsToBelieve
+                    && sheet.mismatch < Limits.mismatchOfFaintSheet
+                    && abs(dot(sheet.page.pose.center - rough.pose.center, rough.pose.normal)) < Limits.heightError
+            }
+            .max { $0.points < $1.points }
     }
 
     init() {}
@@ -516,7 +561,10 @@ struct PageTracker {
         }
         let view = PageSolver.View(camera: camera, sides: sides)
 
-        if !isMeasured, !hasStandardSize, correctSize(view, time: time) { return }
+        if !isMeasured, !hasStandardSize {
+            if findLongerSheet(image: image, camera: camera, time: time) { return }
+            if correctSize(view, time: time) { return }
+        }
 
         if isMeasured, !isTouched, correctHeight(view, time: time) { return }
         defer { lean(image: image, camera: camera, time: time, isTouched: isTouched) }

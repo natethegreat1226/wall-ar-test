@@ -31,7 +31,30 @@ struct TestClip: Codable {
         var pen: [Float]?
     }
 
-    var version = 4
+    /// Points of the room that are new, or were moved by more than a centimetre.
+    struct Points: Codable {
+        var time: Double
+        /// Running numbers. A point keeps its number for the whole clip.
+        var ids: [Int]
+        /// x, y, z of each point in the room, in metres.
+        var points: [Double]
+    }
+
+    /// A flat surface that ARKit found or changed.
+    struct Plane: Codable {
+        var time: Double
+        var id: String
+        /// Such as "table", "floor" or "wall".
+        var type: String?
+        /// 16 numbers, column by column.
+        var transform: [Double]?
+        /// Its outline as x, z in the plane's own directions.
+        var boundary: [Double]?
+        /// True when ARKit took it away. Then there's nothing else.
+        var removed: Bool?
+    }
+
+    var version = 5
     var device: String
     var picture: String
     /// Seconds in the report at which the clip began.
@@ -39,6 +62,37 @@ struct TestClip: Codable {
     /// The text report from the end of the clip.
     var report = ""
     var pictures: [Picture] = []
+    /// The room as it's discovered, looked at twice a second.
+    var cloud: [Points]?
+    var planes: [Plane]?
+
+    static let roomInterval: TimeInterval = 0.5
+
+    /// Whole millimetres keep the file small.
+    static func rounded(_ values: [Float]) -> [Double] {
+        values.map { (Double($0) * 1000).rounded() / 1000 }
+    }
+
+    /// Notes which points changed since they were last written down.
+    struct PointNotes {
+        private var written: [UInt64: (number: Int, place: Vector)] = [:]
+        /// ARKit can see thousands of points in 30 seconds. The file stays small.
+        static let mostAtOnce = 3000
+
+        mutating func changes(in seen: [(id: UInt64, place: Vector)], at time: Double) -> Points? {
+            var result = Points(time: time, ids: [], points: [])
+            for (id, place) in seen {
+                let old = written[id]
+                if let old, length(old.place - place) <= 0.01 { continue }
+                guard result.ids.count < Self.mostAtOnce else { break }
+                let number = old?.number ?? written.count
+                written[id] = (number, place)
+                result.ids.append(number)
+                result.points += TestClip.rounded([place.x, place.y, place.z])
+            }
+            return result.ids.isEmpty ? nil : result
+        }
+    }
 
     static func numbers(for page: Page) -> [Float] {
         [page.pose.center, page.pose.right, page.pose.up].flatMap { [$0.x, $0.y, $0.z] } + [page.width, page.height]

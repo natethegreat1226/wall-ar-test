@@ -154,6 +154,8 @@ final class PictureSession: ObservableObject {
     private var recorderIsBusy = false
     private var lastRecordedPicture: TimeInterval = 0
     private var testClip: TestClip?
+    private var roomNotes = RoomNotes()
+    private let recordingKeeper = RecordingKeeper()
     /// The camera's time at the first picture of the recording.
     private var recordingStart: TimeInterval?
     /// A test clip was cut off because the app was left.
@@ -1039,7 +1041,7 @@ final class PictureSession: ObservableObject {
     /// Starts this kind of recording, or stops it if it's running.
     func toggleRecording(_ kind: VideoRecorder.Kind) {
         if recording == nil {
-            discardRecording()
+            finishedRecordings = [] // They stay on the phone, see RecordingKeeper.
             startRecording(kind)
         } else if recording == kind {
             stopRecording()
@@ -1057,6 +1059,7 @@ final class PictureSession: ObservableObject {
             show(notice: "Recording a time-lapse. 1 minute of drawing becomes 2 seconds.")
             log("time-lapse started")
         case .testClip:
+            roomNotes = RoomNotes()
             testClip = TestClip(device: deviceText, picture: pictureText, startInReport: elapsedTime)
             show(notice: "Recording a test clip. It stops after \(Int(TestClip.longest)) seconds.")
             log("test clip started")
@@ -1097,7 +1100,7 @@ final class PictureSession: ObservableObject {
                 } catch {
                     log("the clip has no data: \(error.localizedDescription)")
                 }
-                finishedRecordings.append(FinishedRecording(kind: kind, file: video))
+                finishedRecordings.append(FinishedRecording(kind: kind, file: recordingKeeper.keep(video)))
             } else {
                 show(notice: "The \(name) couldn't be saved.")
                 log("\(name) failed")
@@ -1129,6 +1132,9 @@ final class PictureSession: ObservableObject {
         }
 
         let image = frame.capturedImage
+        if testClip != nil {
+            roomNotes.write(frame, known: roomMap.knownPoints, at: time, into: &testClip!)
+        }
         let knowledge = kind == .testClip ? clipPicture(of: frame, time: time) : nil
         recorderIsBusy = true
         Task {
@@ -1419,6 +1425,9 @@ final class PictureSession: ObservableObject {
 
     /// Reports from before the last start, the newest first.
     var earlierReports: [ReportKeeper.Saved] { reportKeeper.earlier }
+
+    /// The last few recordings, the newest first.
+    var keptRecordings: [RecordingKeeper.Saved] { recordingKeeper.saved }
 
     /// Saves the report every few seconds, so that nothing is lost when the app
     /// is closed.

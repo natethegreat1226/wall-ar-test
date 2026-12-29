@@ -26,6 +26,9 @@ struct Room {
     let page: Page
     /// What somebody does to a corner while drawing.
     var bentCorner: Corner?
+    /// How bright the tape on each corner is, from the upper right one on, and
+    /// how far it reaches from the corner. Empty without tape.
+    var tape: [(brightness: Float, reach: Float)] = []
     /// More sheets of the same paper that lie around.
     private(set) var otherPages: [Page] = []
     let paperName: String
@@ -212,6 +215,7 @@ struct Room {
         // A thin line that moves becomes wide and pale.
         let sharpness = blur / (blur + motion)
         let bent = bentCorner
+        let tape = tape
 
         var result = pixels
         result.withUnsafeMutableBufferPointer { out in
@@ -259,6 +263,12 @@ struct Room {
                             if share > 0 { below += share * (paperBrightness * 0.97 * (1 - ink(x, y)) - below) }
                         }
                         value += (1 - paper) * below * contact
+                    }
+                    if !tape.isEmpty {
+                        // Square pieces that lie across the corners.
+                        let piece = tape[(x > 0 ? 0 : 1) + (y > 0 ? 0 : 2)]
+                        let distance = abs(abs(x) - halfWidth) + abs(abs(y) - halfHeight)
+                        value += soft((piece.reach - distance) * 0.7071, blur + motion) * (piece.brightness - value)
                     }
                     // The hand, the arm and their shadow are all below and right of the tip.
                     if let hand, x - hand.tip.x > -0.06, y - hand.tip.y < 0.06 {

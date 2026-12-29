@@ -8,6 +8,7 @@
 // --hard plays in dim light with other sheets on the table, longer pushes,
 // and looks away.
 // --fold folds a corner over, --lift bends one up.
+// --tape has tape on all corners, and every other page is found too short.
 // Vision isn't simulated, so the app has one more way to find the page.
 
 import Foundation
@@ -30,6 +31,12 @@ for number in first..<(first + count) {
         } else {
             session.cornerChange?.lifted = dice.between(-0.01, 0.01)
         }
+    }
+    if CommandLine.arguments.contains("--tape") {
+        var dice = Dice(state: UInt64(number) + 199)
+        let brightness: Float = dice.chance(0.5) ? dice.between(70, 130) : dice.between(150, 210)
+        session.room.tape = (0..<4).map { _ in (brightness, dice.between(0.025, 0.05)) }
+        if number % 2 == 1 { session.missingAtStart = dice.between(0.1, 0.2) }
     }
     let result = session.play(showsLooks: showsLooks)
     print(result.line)

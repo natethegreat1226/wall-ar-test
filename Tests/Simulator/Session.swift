@@ -46,6 +46,8 @@ struct Session {
     let hasHand: Bool
     /// From 1.5 seconds on, a corner is folded or lifted.
     var cornerChange: Corner?
+    /// The share of the page's length that is missing when it's first found.
+    var missingAtStart: Float = 0
 
     init(number: Int, isHard: Bool = false) {
         self.number = number
@@ -148,6 +150,8 @@ struct Session {
         rough.pose.center.y += dice.between(-0.003, 0.003)
         rough.width *= dice.between(0.98, 1.02)
         rough.height *= dice.between(0.98, 1.02)
+        rough.pose.center += rough.pose.up * (-rough.height * missingAtStart / 2)
+        rough.height *= 1 - missingAtStart
         room.film(front, page: room.page, hand: nil, dice: &dice)
         let start = measured(front, dice: &dice)
         guard room.withImage({ tracker.start(with: rough, image: $0, camera: start) }) else {

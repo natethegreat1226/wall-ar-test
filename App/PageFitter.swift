@@ -26,6 +26,11 @@ struct PageFitter {
     /// How far off the first guess of a size can be, as a share.
     private let firstSizeError: Float = 0.1
 
+    /// How far off the width may be to look for a longer sheet, and how much of
+    /// that sheet's length can be missing.
+    private let widthError: Float = 0.04
+    private let mostMissing: Float = 0.3
+
     var finder = EdgeFinder()
     private let solver = PageSolver()
 
@@ -65,6 +70,15 @@ struct PageFitter {
     /// to about a centimetre.
     func standardSheets(near rough: Page, image: GrayImage, camera: CameraView) -> [Sighting] {
         rough.nearbyStandardSizes(tolerance: firstSizeError).compactMap {
+            sighting(of: $0, image: image, camera: camera, freedom: .placeAndHeight)
+        }
+    }
+
+    /// The standard sizes that are as wide as the rough page, but longer.
+    /// Tape over the corners, or a line printed across the sheet, can make the
+    /// page look too short. Then the rest of it is at one of the two ends.
+    func longerSheets(than rough: Page, image: GrayImage, camera: CameraView) -> [Sighting] {
+        rough.longerStandardSizes(tolerance: widthError, mostMissing: mostMissing).compactMap {
             sighting(of: $0, image: image, camera: camera, freedom: .placeAndHeight)
         }
     }

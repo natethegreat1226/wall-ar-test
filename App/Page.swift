@@ -52,6 +52,34 @@ struct Page {
             }
     }
 
+    /// This page made longer to each standard size that has the same width, once
+    /// at the one end and once at the other.
+    func longerStandardSizes(tolerance: Float, mostMissing: Float) -> [Page] {
+        StandardSize.all.flatMap { size in
+            [(size.short, size.long), (size.long, size.short)].flatMap { newWidth, newHeight -> [Page] in
+                func isSame(_ old: Float, _ new: Float) -> Bool { abs(old / new - 1) < tolerance }
+                func isShorter(_ old: Float, _ new: Float) -> Bool {
+                    old < new * (1 - tolerance) && old > new * (1 - mostMissing)
+                }
+                let direction: Vector
+                if isSame(width, newWidth), isShorter(height, newHeight) {
+                    direction = pose.up * ((newHeight - height) / 2)
+                } else if isSame(height, newHeight), isShorter(width, newWidth) {
+                    direction = pose.right * ((newWidth - width) / 2)
+                } else {
+                    return []
+                }
+                return [direction, -direction].map {
+                    var result = self
+                    result.width = newWidth
+                    result.height = newHeight
+                    result.pose.center += $0
+                    return result
+                }
+            }
+        }
+    }
+
     struct StandardSize {
         var name: String
         var short: Float

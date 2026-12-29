@@ -99,6 +99,8 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
             // The recorded page may end at a line printed below the upper edge.
             rough.pose.center += rough.pose.up * ((trueHeight - recorded.height) / 2)
             rough.pose.center += Vector(0.004, -0.005, 0)
+            // As short or wrong as the phone had it, to see whether it recovers.
+            if ProcessInfo.processInfo.environment["AS_RECORDED"] != nil { rough = recorded }
             _ = tracker.start(with: rough, image: image, camera: view)
         }
         guard tracker.page != nil else { return }

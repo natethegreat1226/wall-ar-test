@@ -99,6 +99,19 @@ struct DeveloperView: View {
                     }
                 }
             }
+            let recordings = session.keptRecordings
+            if !recordings.isEmpty {
+                Section("Last recordings") {
+                    ForEach(recordings, id: \.file) { recording in
+                        Button(
+                            (recording.isTimeLapse ? "Time-lapse, " : "Test clip, ")
+                                + recording.savedAt.formatted(date: .abbreviated, time: .shortened)
+                        ) {
+                            savedFile = SavedFile(url: recording.file)
+                        }
+                    }
+                }
+            }
         } label: {
             Label(reportWasCopied ? "Copied" : "Report", systemImage: "doc.text")
         }

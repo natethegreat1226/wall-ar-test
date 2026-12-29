@@ -468,4 +468,33 @@ for i in 1...7 { keeper.keep(startedAt: firstStart + Double(i) * 1000, length: 3
 check(ReportKeeper(folder: reportFolder).earlier.count == ReportKeeper.mostReports, "reports: only the latest are kept")
 try? FileManager.default.removeItem(at: reportFolder)
 
+// Recordings are kept when a new one starts or the app closes.
+let recordingFolder = FileManager.default.temporaryDirectory.appendingPathComponent("recordings-\(UUID().uuidString)")
+for i in 1...8 {
+    let video = FileManager.default.temporaryDirectory.appendingPathComponent(i == 8 ? "time-lapse-\(i).mp4" : "test-clip-\(i).mp4")
+    try Data("video \(i)".utf8).write(to: video)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(i) * 1000)], ofItemAtPath: video.path)
+    let kept = RecordingKeeper(folder: recordingFolder).keep(video)
+    check((try? Data(contentsOf: kept)) == Data("video \(i)".utf8) && !FileManager.default.fileExists(atPath: video.path), "recordings: \(i) is kept")
+}
+let keptRecordings = RecordingKeeper(folder: recordingFolder).saved
+check(keptRecordings.map(\.file.lastPathComponent) == ["time-lapse-8.mp4"] + (3...7).reversed().map { "test-clip-\($0).mp4" }
+    && keptRecordings[0].isTimeLapse && !keptRecordings[1].isTimeLapse, "recordings: the latest \(RecordingKeeper.mostRecordings), newest first")
+try? FileManager.default.removeItem(at: recordingFolder)
+
+// The room's points in a clip.
+var pointNotes = TestClip.PointNotes()
+let firstPoints = pointNotes.changes(in: [(900, Vector(1, 2, 3)), (901, Vector(0, 0.12345, 0))], at: 0)
+check(firstPoints?.ids == [0, 1] && firstPoints?.points == [1, 2, 3, 0, 0.123, 0], "room: new points are written in millimetres")
+check(pointNotes.changes(in: [(900, Vector(1.005, 2, 3))], at: 0.5) == nil, "room: a point that hardly moved isn't")
+let laterPoints = pointNotes.changes(in: [(900, Vector(1.02, 2, 3)), (77, Vector(5, 5, 5))], at: 1)
+check(laterPoints?.ids == [0, 2] && laterPoints?.points.count == 6, "room: a point keeps its number")
+var fullClip = TestClip(device: "", picture: "", startInReport: 0)
+var manyNotes = TestClip.PointNotes()
+fullClip.cloud = (0..<60).compactMap { look in
+    manyNotes.changes(in: (0..<400).map { (UInt64(look * 400 + $0), Vector(-1.234, 0.567, Float($0) * 0.0123)) }, at: Double(look) / 2)
+}
+let roomBytes = try JSONEncoder().encode(fullClip).count
+check(roomBytes < 1_500_000, "room: 400 new points at every look are \(roomBytes / 1000) KB")
+
 exit(failures == 0 ? 0 : 1)

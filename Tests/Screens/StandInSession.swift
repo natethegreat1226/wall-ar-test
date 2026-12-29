@@ -69,6 +69,7 @@ final class PictureSession: ObservableObject {
     }()
 
     var earlierReports: [ReportKeeper.Saved] { [] }
+    var keptRecordings: [RecordingKeeper.Saved] { [] }
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
