@@ -1,44 +1,45 @@
 import CoreVideo
 import Foundation
 
-/// Finds the hand and its pen, on iPhones with Apple's people detection.
+/// Finds the pen in a hand, on iPhones with Apple's people detection.
 ///
 /// It works beside PageWorker instead of in it, because the mask must keep up
-/// with the hand, and looking for the page takes longer.
-actor HandWorker {
+/// with the pen, and looking for the page takes longer.
+actor PenWorker {
     struct Input: @unchecked Sendable {
         var picture: CVPixelBuffer
         /// Where Apple's detection sees somebody.
         var people: CVPixelBuffer
         var camera: CameraView
         var time: TimeInterval
-        /// The page, or the watched part of a surface.
+        /// The page, or the picture on a surface with a bit around it.
         var page: Page
         /// Places on a page are measured from the page, so they stay the same
-        /// when the paper is moved. On a surface, the watched part moves over it.
+        /// when the paper is moved. On a surface, the picture moves over it.
         var isOnPaper: Bool
     }
 
     struct Output: Sendable {
-        /// The squares that hide the picture: the hand and the pen.
-        var covered: [Bool]
-        /// The part of them that Apple's detection didn't see.
-        var added: [Bool]
-        /// What Apple's detection saw, but is only a shadow.
-        var shadow: [Bool]
-        /// What Apple's detection saw, for test clips.
+        /// Measured from the middle of `page`.
+        var pen: PenBar?
+        /// The squares of the page where Apple's detection sees a hand.
         var people: [Bool]
-        var coveredShare: Float
-        /// Where this is.
+        /// The squares that must hide the picture while Apple's detection is
+        /// wrong, the pen included. Nil when it's right.
+        var correctedHand: [Bool]?
         var page: Page
         var milliseconds: Double
     }
 
-    private var mask = HandAndPen()
+    /// The time from the camera's picture until the mask is on the screen, about
+    /// two pictures.
+    private static let delay: Float = 0.035
+
+    private var finder = PenFinder()
     private var lastPage: Page?
 
     func reset() {
-        mask = HandAndPen()
+        finder = PenFinder()
         lastPage = nil
     }
 
@@ -46,7 +47,7 @@ actor HandWorker {
         let start = Date()
         // After a move, every square has something else in it.
         if !input.isOnPaper, let lastPage, input.page.largestCornerDistance(to: lastPage) > 0.004 {
-            mask = HandAndPen()
+            finder = PenFinder()
         }
         lastPage = input.page
 
@@ -57,15 +58,13 @@ actor HandWorker {
                     on: input.page, coveredIn: peopleImage,
                     imageSize: Pixel(Float(image.gray.width), Float(image.gray.height)), camera: input.camera
                 )
-                mask.update(page: input.page, image: image, camera: input.camera, people: seen, time: input.time)
+                finder.update(page: input.page, image: image, camera: input.camera, people: seen, time: input.time)
                 people = seen
             }
         }
         guard let people else { return nil }
         return Output(
-            covered: mask.isCovered, added: mask.isAdded, shadow: mask.isShadow, people: people,
-            coveredShare: Float(mask.isCovered.lazy.filter { $0 }.count) / Float(mask.isCovered.count),
-            page: input.page,
+            pen: finder.pen(after: Self.delay), people: people, correctedHand: finder.correctedHand, page: input.page,
             milliseconds: Date().timeIntervalSince(start) * 1000
         )
     }

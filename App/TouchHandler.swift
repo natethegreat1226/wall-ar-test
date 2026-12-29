@@ -1,11 +1,12 @@
 import UIKit
 
 /// Turns finger movements on the camera view into changes of the picture:
-/// one finger moves it, two fingers resize and turn it.
+/// one finger moves it, two fingers resize and turn it. While the view is
+/// enlarged, the session moves the view instead.
 @MainActor
 final class TouchHandler: NSObject, UIGestureRecognizerDelegate {
     var onMove: (_ from: CGPoint, _ to: CGPoint) -> Void = { _, _ in }
-    var onZoom: (_ factor: Float) -> Void = { _ in }
+    var onZoom: (_ factor: Float, _ around: CGPoint) -> Void = { _, _ in }
     var onRotate: (_ angle: Float) -> Void = { _ in }
 
     private var lastPoint = CGPoint.zero
@@ -27,11 +28,12 @@ final class TouchHandler: NSObject, UIGestureRecognizerDelegate {
         if gesture.state == .changed {
             onMove(lastPoint, point)
         }
-        lastPoint = point
+        // Asked again, because the view may have moved along.
+        lastPoint = gesture.location(in: gesture.view)
     }
 
     @objc private func zoom(_ gesture: UIPinchGestureRecognizer) {
-        onZoom(Float(gesture.scale))
+        onZoom(Float(gesture.scale), gesture.location(in: gesture.view))
         gesture.scale = 1
     }
 
