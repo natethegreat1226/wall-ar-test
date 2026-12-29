@@ -491,9 +491,13 @@ let laterPoints = pointNotes.changes(in: [(900, Vector(1.02, 2, 3)), (77, Vector
 check(laterPoints?.ids == [0, 2] && laterPoints?.points.count == 6, "room: a point keeps its number")
 var fullClip = TestClip(device: "", picture: "", startInReport: 0)
 var manyNotes = TestClip.PointNotes()
-fullClip.cloud = (0..<60).compactMap { look in
-    manyNotes.changes(in: (0..<400).map { (UInt64(look * 400 + $0), Vector(-1.234, 0.567, Float($0) * 0.0123)) }, at: Double(look) / 2)
+var looks: [TestClip.Points] = []
+for look in 0..<60 {
+    var seen: [(id: UInt64, place: Vector)] = []
+    for i in 0..<400 { seen.append((UInt64(look * 400 + i), Vector(-1.234, 0.567, Float(i) * 0.0123))) }
+    if let changes = manyNotes.changes(in: seen, at: Double(look) / 2) { looks.append(changes) }
 }
+fullClip.cloud = looks
 let roomBytes = try JSONEncoder().encode(fullClip).count
 check(roomBytes < 1_500_000, "room: 400 new points at every look are \(roomBytes / 1000) KB")
 
