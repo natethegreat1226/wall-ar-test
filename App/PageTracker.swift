@@ -126,6 +126,9 @@ struct PageTracker {
         static let leanInterval = 0.1
         /// The step in brightness at the edges that it takes.
         static let contrastForLean: Float = 15
+        static let contrastForFold: Float = 8
+        /// How often the print is asked whether the page is still there.
+        static let printCheckInterval = 0.4
         /// If the page fits this much better without one side, that side is wrong.
         static let betterWithoutSide: Float = 0.5
         static let leanShare: Float = 0.03
@@ -174,7 +177,7 @@ struct PageTracker {
         /// Seconds without a push until the page counts as lying still again.
         static let pushEnds = 0.3
         static let nudge: Float = 0.05
-        static let printInterval = 0.1
+        static let printInterval = 0.2
         static let printLessonInterval = 2.0
         /// Seconds between two searches over the whole table.
         static let searchInterval = 0.09
@@ -629,6 +632,12 @@ struct PageTracker {
         // The edges want the page far away. The print knows whether that's true.
         if lastShift >= Limits.push, findByPrint(image: image, camera: camera, time: time) { return }
 
+        // Two sides still fit when the page is slid along them, and the fold hides
+        // a third. So the print is asked now and then when a side is missing.
+        let isPartlySeen = !sides.allSatisfy(\.isClear)
+        if isPartlySeen, printProposal != nil || time - lastPrintLook >= Limits.printCheckInterval,
+           findByPrint(image: image, camera: camera, time: time, atLeast: Limits.smallShift) { return }
+
         // Two sides that fit can be anything, and so can edges that never come to
         // rest. Look around whether the page is elsewhere.
         restlessSince = lastShift < Limits.restlessShift ? nil : restlessSince ?? time
@@ -671,13 +680,15 @@ struct PageTracker {
     /// on the paper and the other edges go along with the hand. Returns true then.
     private mutating func followBend(image: GrayImage, camera: CameraView, time: Double, hand: [Bool]?) -> Bool {
         guard let page, isMeasured || hasStandardSize, !finder.isSensitive,
-              contrast ?? 0 > Limits.contrastForLean, time >= movingUntil
+              contrast ?? 0 > Limits.contrastForFold, time >= movingUntil
         else {
-            bend.reset()
+            // A fold goes along with a paper that's being pushed.
+            bend.reset(keepsFolds: time < movingUntil)
             return false
         }
         let wasLifted = bend.isLifted
-        bend.look(at: page, image: image, camera: camera, finder: finder, hand: hand, print: printMemory)
+        bend.look(at: page, image: image, camera: camera, finder: finder, hand: hand, print: printMemory,
+                  isFaint: contrast ?? 0 <= Limits.contrastForLean)
         if bend.isHeld || !wasLifted { lastHeld = time }
         guard bend.isLifted, time - lastHeld < Limits.timeWithoutHold else {
             if bend.isLifted { bend.reset() }
@@ -754,8 +765,9 @@ struct PageTracker {
 
     /// The edges don't say where the page is, such as when a fold and a hand hide
     /// two of them. What's printed and drawn on the page often does.
-    private mutating func findByPrint(image: GrayImage, camera: CameraView, time: Double) -> Bool {
-        guard let page, isMeasured, time - lastPrintLook >= Limits.printInterval else { return false }
+    private mutating func findByPrint(image: GrayImage, camera: CameraView, time: Double, atLeast: Float = 0) -> Bool {
+        guard let page, isMeasured, time > lastPrintLook,
+              printProposal != nil || time - lastPrintLook >= Limits.printInterval else { return false }
         lastPrintLook = time
         guard let shift = printMemory.find(near: page, image: image, camera: camera) else {
             printProposal = nil
@@ -763,6 +775,10 @@ struct PageTracker {
         }
         var found = page
         found.pose = shift.applied(to: page.pose)
+        guard found.largestCornerDistance(to: page) >= atLeast else {
+            printProposal = nil
+            return false
+        }
         // Twice, so that a page that's still being pushed isn't put down halfway.
         if let earlier = printProposal, earlier.page.largestCornerDistance(to: found) < Limits.smallShift {
             // Print is good to half a millimetre, edges are better where they show.

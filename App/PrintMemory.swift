@@ -15,9 +15,9 @@ struct PrintMemory {
         /// The size of the squares that are compared, in metres.
         static let cell: Float = 0.001
         /// How far around the page to look, in squares.
-        static let margin = 30
+        static let margin = 44
         /// The farthest move that is looked for, in squares, and the most turn.
-        static let reach = 26
+        static let reach = 40
         static let turns: Float = 6 * .pi / 180
         /// The same number of spots from every part of the page, so that one dark
         /// drawing doesn't decide alone.
@@ -28,6 +28,8 @@ struct PrintMemory {
         /// Paler lines, such as squared paper, look the same everywhere.
         static let darkness: Float = 0.12
         static let match: Float = 0.5
+        static let paleMatch: Float = 0.35
+        static let farBetter: Float = 2.2
         static let betterThanElsewhere: Float = 1.3
         static let betterThanHere: Float = 1.35
     }
@@ -88,6 +90,20 @@ struct PrintMemory {
                 for column in 1..<(width - 1) {
                     let i = row * width + column
                     result.values[i] = max(values[i], values[i - 1], values[i + 1], values[i - width], values[i + width])
+                }
+            }
+            return result
+        }
+
+        /// Each square mixed with its neighbours.
+        func softened() -> Map {
+            var result = self
+            for row in 1..<(height - 1) {
+                for column in 1..<(width - 1) {
+                    let i = row * width + column
+                    let sides = values[i - 1] + values[i + 1] + values[i - width] + values[i + width]
+                    let corners = values[i - width - 1] + values[i - width + 1] + values[i + width - 1] + values[i + width + 1]
+                    result.values[i] = values[i] / 4 + sides / 8 + corners / 16
                 }
             }
             return result
@@ -187,34 +203,69 @@ struct PrintMemory {
             return sum / (count * strength)
         }
 
-        // Roughly first, in steps of 2 mm and 1.5 degrees.
-        var rough: [(right: Float, up: Float, turn: Float, score: Float)] = []
+        // Between the squares, for the last half millimetre and the last bit of turn.
+        // On softened lines, or places that fall right on the squares would win.
+        let soft = map.softened()
+        func exactScore(_ right: Float, _ up: Float, _ turn: Float) -> Float {
+            var sum: Float = 0
+            let (middleX, middleY) = (Float(map.width) / 2 - 0.5, Float(map.height) / 2 - 0.5)
+            for spot in spots {
+                let (x, y) = (spot.x / Limits.cell, spot.y / Limits.cell)
+                let column = middleX + x - y * turn + right, row = middleY - y - x * turn - up
+                guard column >= 0, row >= 0, column < Float(map.width - 1), row < Float(map.height - 1) else { continue }
+                let i = Int(row) * map.width + Int(column)
+                let (partX, partY) = (column - Float(Int(column)), row - Float(Int(row)))
+                sum += (soft.values[i] * (1 - partX) + soft.values[i + 1] * partX) * (1 - partY)
+                    + (soft.values[i + map.width] * (1 - partX) + soft.values[i + map.width + 1] * partX) * partY
+            }
+            return sum
+        }
+
+        // Roughly first, in steps of 2 mm and 1.5 degrees. A few spots are enough to
+        // rule out most places.
+        typealias Try = (right: Float, up: Float, turn: Float, score: Float)
+        var rough: [Try] = []
         let step = Limits.turns / 4
         for turn in -4...4 {
             for right in stride(from: -Limits.reach, through: Limits.reach, by: 2) {
                 for up in stride(from: -Limits.reach, through: Limits.reach, by: 2) {
-                    let value = score(wide, Float(right), Float(up), Float(turn) * step, every: 3)
-                    rough.append((Float(right), Float(up), Float(turn) * step, value))
+                    let (x, y, angle) = (Float(right), Float(up), Float(turn) * step)
+                    rough.append((x, y, angle, score(wide, x, y, angle, every: 11)))
                 }
             }
         }
-        guard var best = rough.max(by: { $0.score < $1.score }) else { return nil }
-        let elsewhere = rough.filter { abs($0.right - best.right) > 6 || abs($0.up - best.up) > 6 }.map(\.score).max() ?? 0
+        rough.sort { $0.score > $1.score }
+        func closer(_ tries: some Sequence<Try>) -> Try? {
+            tries.map { ($0.right, $0.up, $0.turn, score(wide, $0.right, $0.up, $0.turn, every: 3)) }.max { $0.3 < $1.3 }
+        }
+        guard var best = closer(rough.prefix(80)) else { return nil }
+        let others = rough.lazy.filter { abs($0.right - best.right) > 6 || abs($0.up - best.up) > 6 }.prefix(80)
+        let elsewhere = closer(others)?.score ?? 0
         guard best.score > elsewhere * Limits.betterThanElsewhere else { return nil }
+        // In dim light the lines are paler than they were, but no other place comes close.
+        // A ring looks the same however it's turned, so other turns count as well.
+        let turned = closer(rough.lazy.filter { abs($0.turn - best.turn) > 2.5 * step }.prefix(80))?.score ?? 0
+        let isOnlyPlace = best.score > max(elsewhere, turned) * Limits.farBetter && abs(best.turn) < Limits.turns - step / 2
 
+        // Then closely around it, and once more around the best of those.
         best.score = 0
-        let start = best
-        for turn in -4...4 {
-            for right in -4...4 {
-                for up in -4...4 {
-                    let (x, y) = (start.right + Float(right) * 0.5, start.up + Float(up) * 0.5)
-                    let angle = start.turn + Float(turn) * step / 5
-                    let value = score(map, x, y, angle, every: 1)
-                    if value > best.score { best = (x, y, angle, value) }
+        for _ in 0..<2 {
+            let start = best
+            for turn in -4...4 {
+                for right in -4...4 {
+                    for up in -4...4 {
+                        let (x, y) = (start.right + Float(right) * 0.5, start.up + Float(up) * 0.5)
+                        let angle = start.turn + Float(turn) * step / 5
+                        let value = exactScore(x, y, angle)
+                        if value > best.score { best = (x, y, angle, value) }
+                    }
                 }
             }
         }
-        guard best.score > Limits.match, best.score > score(map, 0, 0, 0, every: 1) * Limits.betterThanHere else { return nil }
+        best.score = score(map, best.right, best.up, best.turn, every: 1)
+        let here = score(map, 0, 0, 0, every: 1)
+        guard best.score > Limits.match || isOnlyPlace && best.score > max(Limits.paleMatch, here * Limits.farBetter),
+              best.score > here * Limits.betterThanHere else { return nil }
         return Shift(right: best.right * Limits.cell, up: best.up * Limits.cell, turn: best.turn)
     }
 }

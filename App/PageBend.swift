@@ -75,6 +75,8 @@ struct PageBend: Equatable {
         /// How much brighter or darker than the rest the table may be there.
         static let likeTable: Float = 0.18
         static let plainFold: Float = 0.85
+        static let faintFold: Float = 0.65
+        static let unbroken: Float = 0.94
         static let clearStep: Float = 10
         static let paleStep: Float = 4
         static let shadowStep: Float = 25
@@ -120,11 +122,20 @@ struct PageBend: Equatable {
 
     /// `hand` says for every square of HandMask whether a hand is there. The side
     /// of a hand on the paper looks just like an edge that is bent inwards.
-    mutating func look(at page: Page, image: GrayImage, camera: CameraView, finder: EdgeFinder, hand: [Bool]? = nil, print: PrintMemory? = nil) {
+    mutating func look(at page: Page, image: GrayImage, camera: CameraView, finder: EdgeFinder, hand: [Bool]? = nil, print: PrintMemory? = nil, isFaint: Bool = false) {
         let lengths = [page.width, page.height, page.width, page.height]
         let flatSides = finder.findSides(of: page, in: image, camera: camera, searchDistance: 0.006)
         guard flatSides.count == 4 else { return }
         findFolds(page, flatSides.map { withoutHand($0, lengths, hand) }, lengths, image, camera, print)
+        // Marks on the table pass for faint edges that are lifted, but not for a fold.
+        if isFaint {
+            offsets = offsets.map { $0.map { _ in 0 } }
+            isLifted = false
+            isHeld = false
+            pageShift = Shift()
+            settle()
+            return
+        }
 
         var bent = finder.findSides(
             of: page, in: image, camera: camera, searchDistance: Limits.reach, outline: PageOutlineShape(offsets: offsets)
@@ -488,7 +499,8 @@ struct PageBend: Equatable {
                 }
             }
         }
-        guard let best, showsTable(page, corner, best.next, best.previous, image, camera) else { return nil }
+        guard let best else { return nil }
+        let isOnTable = showsTable(page, corner, best.next, best.previous, image, camera)
         // Then where the tip lies: nearer to the fold, or to one side.
         var fold = Fold(corner: corner, alongNext: best.next, alongPrevious: best.previous)
         let shape = Self.shape(of: fold, width: page.width, height: page.height)
@@ -496,6 +508,8 @@ struct PageBend: Equatable {
         let along = line / (line * line).sum().squareRoot()
         var back = SIMD2(along.y, -along.x)
         if ((shape[2] - shape[1]) * back).sum() > 0 { back = -back }
+        let plainness = crease(page, shape[1], shape[3], image, camera, distance: 0.0012).share
+        guard isOnTable || plainness > Limits.plainFold else { return nil }
         func findTip(_ step: Float) -> (tip: SIMD2<Float>, flap: Float, weaker: Float) {
             var best = (tip: SIMD2<Float>.zero, flap: Float(0), weaker: Float(0))
             for (move, range) in [(Float(0.004), 4), (0.0015, 2)] {
@@ -516,11 +530,16 @@ struct PageBend: Equatable {
         }
         let clear = findTip(Limits.clearStep)
         fold.tip = clear.tip
-        if clear.flap > 0.6, clear.weaker > 0.5 { return fold }
+        if isOnTable, clear.flap > 0.6, clear.weaker > 0.5 { return fold }
+        // An unbroken line between the ends of both sides is hardly ever anything else.
+        if isOnTable, plainness > Limits.unbroken, clear.flap > 0.4 { return fold }
 
-        // The edges of a white back on white paper are faint. Then the fold has to be
-        // plain to see, and what was printed and drawn there has to be gone.
-        guard let print, crease(page, shape[1], shape[3], image, camera, distance: 0.0012).share > Limits.plainFold else {
+        // The edges of a white back on white paper are faint, and in dim light so is
+        // the fold. Then what was printed and drawn there has to be gone. Where the
+        // table looks dark, that's the shadow of a raised corner, or it's tape. So
+        // the fold has to be plain to see there.
+        let leastLine = isOnTable ? Limits.faintFold : Limits.plainFold
+        guard let print, plainness > leastLine else {
             return nil
         }
         fold.tip = findTip(Limits.paleStep).tip

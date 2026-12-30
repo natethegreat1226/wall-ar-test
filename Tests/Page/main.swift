@@ -179,6 +179,14 @@ if printMemory.isEmpty {
     var placed = learned
     if let shift { placed.pose = shift.applied(to: learned.pose) }
     check(millimetres(placed, from: nudged) < 1.5, "print memory: \(millimetres(placed, from: nudged)) mm off after a nudge")
+    let far = pageOnDesk(x: 0.004, z: -0.032, turn: 4)
+    placed = learned
+    if let shift = withImage(film(far, still, isPrinted: true), { printMemory.find(near: learned, image: $0, camera: still) }) {
+        placed.pose = shift.applied(to: learned.pose)
+    }
+    // The print of this page is mostly a ring, which hardly tells its turn.
+    let farOff = length(placed.pose.center - far.pose.center) * 1000
+    check(farOff < 1, "print memory: its middle is \(farOff) mm off after a push by 3 cm")
     let elsewhere = withImage(film(pageOnDesk(x: 0.12, turn: 60), still, isPrinted: true)) {
         printMemory.find(near: learned, image: $0, camera: still)
     }
