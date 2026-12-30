@@ -10,7 +10,7 @@ on:
         description: "One Mac job to run: pages, drawing or screens. Empty runs all."
         default: ""
       mac:
-        description: "Kind of Mac for the drawing job, such as macos-26, when macos-15 is busy."
+        description: "Kind of Mac for the drawing and screens jobs, such as macos-26, when macos-15 is busy."
         default: "macos-15"
 
 permissions:
@@ -44,7 +44,7 @@ jobs:
 
   screens:
     if: github.event_name == 'workflow_dispatch' && (inputs.only == '' || inputs.only == 'screens')
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac || 'macos-15' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
