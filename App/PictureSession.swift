@@ -80,6 +80,7 @@ final class PictureSession: ObservableObject {
     @Published var maskLayers = MaskLayers.both {
         didSet {
             guard maskLayers != oldValue else { return }
+            penLook = nil
             updateAppleMask()
             updateHandMask()
             log("masks: \(maskLayers.rawValue.lowercased())")
@@ -717,7 +718,8 @@ final class PictureSession: ObservableObject {
 
     /// Looks for the pen in every camera picture, so the mask keeps up with it.
     private func startPenLook(_ frame: ARFrame) {
-        guard masksHand, isPlaced, !penWorkerIsBusy,
+        // With Apple's mask alone ours doesn't run at all, to compare the speed too.
+        guard masksHand, maskLayers != .apple, isPlaced, !penWorkerIsBusy,
               // A hot phone gets a rest.
               // Without a hand there's no pen, so a few looks are enough.
               frame.timestamp > lastPenFrame + (penLook?.people.contains(true) == false ? 0.09 : isHot ? 0.06 : 0),
@@ -739,7 +741,7 @@ final class PictureSession: ObservableObject {
         penWorkerIsBusy = true
         Task {
             let output = await penWorker.look(input)
-            if number == sceneNumber, masksHand {
+            if number == sceneNumber, masksHand, maskLayers != .apple {
                 let wasCorrected = penLook?.correctedHand != nil
                 penLook = output
                 if wasCorrected != (output?.correctedHand != nil) {
