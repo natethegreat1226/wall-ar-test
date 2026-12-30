@@ -562,11 +562,12 @@ final class PictureSession: ObservableObject {
 
     private func updatePicture() {
         let size = pictureSize
-        // On paper, the page's edges cut off what sticks out. A surface has no edges.
-        let part = (mode == .paper ? look.page : nil).map {
-            layout.partOnPage(width: $0.width, height: $0.height, pictureSize: size)
+        // On paper, the page's edges cut off what sticks out, and the picture bends
+        // with the paper. A surface has no edges.
+        let shape = (mode == .paper ? look.page : nil).map {
+            layout.shapeOnPage(width: $0.width, height: $0.height, pictureSize: size, bend: look.bend)
         }
-        board.picture.show(preparedImage, size: [size.width, size.height], part: part, opacity: opacity)
+        board.picture.show(preparedImage, size: [size.width, size.height], shape: shape, opacity: opacity)
         board.layOutPicture(layout)
         updateHandMask()
     }
@@ -835,7 +836,7 @@ final class PictureSession: ObservableObject {
         if showsDeveloperMarks {
             board.edgeMarks.update(page: page, sides: newLook.sides)
         }
-        if old.page?.width != page.width || old.page?.height != page.height {
+        if old.page?.width != page.width || old.page?.height != page.height || old.bend != newLook.bend {
             updatePicture()
         } else {
             updateHandMask()
@@ -883,6 +884,14 @@ final class PictureSession: ObservableObject {
         }
         if look.status != old.status, old.status != .searching {
             log("page: \(look.status.rawValue)")
+        }
+        if look.bend.folds.count != old.bend.folds.count {
+            let corners = ["upper left", "upper right", "lower right", "lower left"]
+            log(look.bend.folds.isEmpty ? "corner lies flat again"
+                : "folded corner: " + look.bend.folds.map { corners[$0.corner] }.joined(separator: ", "))
+        }
+        if look.bend.isLifted != old.bend.isLifted {
+            log(look.bend.isLifted ? "edge lifted" : "edge lies flat again")
         }
     }
 

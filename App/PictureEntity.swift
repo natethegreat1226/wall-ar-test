@@ -15,42 +15,41 @@ final class PictureEntity {
     /// How often the mask changed, for the report.
     private(set) var maskChanges = 0
     private var size = SIMD2<Float>.zero
-    private var part: [SIMD2<Float>]?
+    private var shape: PictureShape?
     private var opacity: Float = 1
 
-    /// - Parameter part: the corners of the part to show, measured from the
-    ///   picture's middle, counter-clockwise. Nil shows all of it.
-    func show(_ image: CGImage, size newSize: SIMD2<Float>, part newPart: [SIMD2<Float>]? = nil, opacity newOpacity: Float) {
+    /// - Parameter shape: the part to show. Nil shows all of it.
+    func show(_ image: CGImage, size newSize: SIMD2<Float>, shape newShape: PictureShape? = nil, opacity newOpacity: Float) {
         // Loading a picture is slow, so it's only done when the picture changes.
         if image !== shownImage {
             texture = try? TextureResource.generate(from: image, options: .init(semantic: .color))
             shownImage = image
         }
         opacity = newOpacity
-        if newSize != size || newPart != part || entity.model == nil {
+        let isSameShape = newShape.map { new in shape.map { $0.looksLike(new) } ?? false } ?? (shape == nil)
+        if newSize != size || !isSameShape || entity.model == nil {
             size = newSize
-            part = newPart
+            shape = newShape
             entity.model = ModelComponent(
-                mesh: part.flatMap { Self.mesh(of: $0, size: size) } ?? .generatePlane(width: size.x, height: size.y),
+                mesh: shape.flatMap { Self.mesh(of: $0, size: size) } ?? .generatePlane(width: size.x, height: size.y),
                 materials: []
             )
         }
         updateMaterial()
     }
 
-    /// A flat shape that shows its part of the picture.
-    private static func mesh(of corners: [SIMD2<Float>], size: SIMD2<Float>) -> MeshResource? {
-        guard corners.count >= 3, size.x > 0, size.y > 0 else { return nil }
-        var shape = MeshDescriptor(name: "part of the picture")
-        shape.positions = MeshBuffer(corners.map { SIMD3<Float>($0.x, $0.y, 0) })
-        shape.normals = MeshBuffer(corners.map { _ in SIMD3<Float>(0, 0, 1) })
-        shape.textureCoordinates = MeshBuffer(corners.map { corner in
-            let up = corner.y / size.y + 0.5
-            return SIMD2<Float>(corner.x / size.x + 0.5, textureStartsBelow ? up : 1 - up)
+    /// Triangles that show their part of the picture.
+    private static func mesh(of shape: PictureShape, size: SIMD2<Float>) -> MeshResource? {
+        guard !shape.triangles.isEmpty, size.x > 0, size.y > 0 else { return nil }
+        var description = MeshDescriptor(name: "part of the picture")
+        description.positions = MeshBuffer(shape.corners.map { SIMD3<Float>($0.x, $0.y, 0) })
+        description.normals = MeshBuffer(shape.corners.map { _ in SIMD3<Float>(0, 0, 1) })
+        description.textureCoordinates = MeshBuffer(shape.spots.map { spot in
+            let up = spot.y / size.y + 0.5
+            return SIMD2<Float>(spot.x / size.x + 0.5, textureStartsBelow ? up : 1 - up)
         })
-        // The shape has no dents, so triangles from its first corner fill it.
-        shape.primitives = .triangles((1..<(corners.count - 1)).flatMap { [0, UInt32($0), UInt32($0 + 1)] })
-        return try? MeshResource.generate(from: [shape])
+        description.primitives = .triangles(shape.triangles)
+        return try? MeshResource.generate(from: [description])
     }
 
     /// Whether a texture's rows are counted from below. RealityKit's own plane

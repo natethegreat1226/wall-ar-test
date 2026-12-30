@@ -70,14 +70,7 @@ struct PictureLayout: Codable, Equatable {
             (SIMD2<Float>(1, 0), width / 2), (SIMD2(-1, 0), width / 2),
             (SIMD2(0, 1), height / 2), (SIMD2(0, -1), height / 2),
         ] {
-            var kept: [SIMD2<Float>] = []
-            for (i, end) in shape.enumerated() {
-                let start = shape[(i + shape.count - 1) % shape.count]
-                let (before, after) = ((start * outward).sum() - limit, (end * outward).sum() - limit)
-                if (before > 0) != (after > 0) { kept.append(start + (end - start) * (before / (before - after))) }
-                if after <= 0 { kept.append(end) }
-            }
-            shape = kept
+            shape = Self.cut(shape, along: outward, at: limit)
         }
         return shape.map {
             let place = $0 - SIMD2(right, up)
@@ -85,11 +78,120 @@ struct PictureLayout: Codable, Equatable {
         }
     }
 
+    /// Keeps the part of a shape on one side of a line: everything that isn't
+    /// further out than the limit.
+    private static func cut(_ shape: [SIMD2<Float>], along outward: SIMD2<Float>, at limit: Float) -> [SIMD2<Float>] {
+        var kept: [SIMD2<Float>] = []
+        for (i, end) in shape.enumerated() {
+            let start = shape[(i + shape.count - 1) % shape.count]
+            let (before, after) = ((start * outward).sum() - limit, (end * outward).sum() - limit)
+            if (before > 0) != (after > 0) { kept.append(start + (end - start) * (before / (before - after))) }
+            if after <= 0 { kept.append(end) }
+        }
+        return kept
+    }
+
+    /// The part of the picture that lies on the paper, also where the paper is
+    /// folded or lifted. Folded corners are cut out. For the rest, the picture is
+    /// cut into small pieces, and each of their corners moves with the paper.
+    func shapeOnPage(width: Float, height: Float, pictureSize: (width: Float, height: Float), bend: PageBend) -> PictureShape {
+        let part = partOnPage(width: width, height: height, pictureSize: pictureSize)
+        guard !bend.isFlat, part.count >= 3 else { return PictureShape(part) }
+        let cosine = Float(cos(Double(rotation)))
+        let sine = Float(sin(Double(rotation)))
+        // On the page, from its middle.
+        let whole = part.map { SIMD2($0.x * cosine - $0.y * sine + right, $0.x * sine + $0.y * cosine + up) }
+        let holes = bend.folds.map { PageBend.shape(of: $0, width: width, height: height) }
+
+        var result = PictureShape()
+        let (columns, rows) = (12, 16)
+        for column in 0..<columns {
+            let left = (Float(column) / Float(columns) - 0.5) * width
+            let strip = Self.cut(
+                Self.cut(whole, along: SIMD2(-1, 0), at: -left), along: SIMD2(1, 0), at: left + width / Float(columns)
+            )
+            for row in 0..<rows where strip.count >= 3 {
+                let bottom = (Float(row) / Float(rows) - 0.5) * height
+                let piece = Self.cut(
+                    Self.cut(strip, along: SIMD2(0, -1), at: -bottom), along: SIMD2(0, 1), at: bottom + height / Float(rows)
+                )
+                var pieces = [piece]
+                for hole in holes { pieces = pieces.flatMap { Self.remove(hole, from: $0) } }
+                for piece in pieces where piece.count >= 3 {
+                    func onPicture(_ spot: SIMD2<Float>) -> SIMD2<Float> {
+                        let place = spot - SIMD2(right, up)
+                        return SIMD2(place.x * cosine + place.y * sine, place.y * cosine - place.x * sine)
+                    }
+                    result.add(
+                        piece.map { onPicture($0 + bend.shift(at: $0, width: width, height: height)) },
+                        showing: piece.map(onPicture)
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    /// What's left of a shape without a hole. Neither may have dents.
+    private static func remove(_ hole: [SIMD2<Float>], from shape: [SIMD2<Float>]) -> [[SIMD2<Float>]] {
+        func area(_ shape: [SIMD2<Float>]) -> Float {
+            shape.indices.reduce(Float(0)) { sum, i in
+                let (a, b) = (shape[i] - shape[0], shape[(i + 1) % shape.count] - shape[0])
+                return sum + (a.x * b.y - a.y * b.x) / 2
+            }
+        }
+        let holeArea = area(hole)
+        guard abs(holeArea) > 1e-7 else { return [shape] }
+        var pieces: [[SIMD2<Float>]] = []
+        var rest = shape
+        for i in hole.indices {
+            let along = hole[(i + 1) % hole.count] - hole[i]
+            let outward = holeArea > 0 ? SIMD2(along.y, -along.x) : SIMD2(-along.y, along.x)
+            let limit = (hole[i] * outward).sum()
+            let outside = cut(rest, along: -outward, at: -limit)
+            // Rounding can leave slivers of a hundredth of a square millimetre.
+            if outside.count >= 3, area(outside) > 1e-8 { pieces.append(outside) }
+            rest = cut(rest, along: outward, at: limit)
+            if rest.count < 3 { break }
+        }
+        return pieces
+    }
+
     mutating func center() {
         right = 0
         up = 0
         rotation = 0
         fill = 1
+    }
+}
+
+/// The part of the picture to show, as triangles. All places are in metres from
+/// the picture's middle.
+struct PictureShape: Equatable {
+    /// Where each corner is drawn.
+    var corners: [SIMD2<Float>] = []
+    /// Which place of the picture shows there.
+    var spots: [SIMD2<Float>] = []
+    var triangles: [UInt32] = []
+
+    init() {}
+
+    /// A flat part without dents, counter-clockwise.
+    init(_ part: [SIMD2<Float>]) { add(part, showing: part) }
+
+    mutating func add(_ part: [SIMD2<Float>], showing places: [SIMD2<Float>]) {
+        guard part.count >= 3 else { return }
+        let first = UInt32(corners.count)
+        corners += part
+        spots += places
+        // There are no dents, so triangles from the first corner fill it.
+        for i in 1..<UInt32(part.count - 1) { triangles += [first, first + i, first + i + 1] }
+    }
+
+    /// Whether nobody could see the difference.
+    func looksLike(_ other: PictureShape) -> Bool {
+        triangles == other.triangles && spots == other.spots
+            && zip(corners, other.corners).allSatisfy { abs($0.x - $1.x) < 0.0003 && abs($0.y - $1.y) < 0.0003 }
     }
 }
 

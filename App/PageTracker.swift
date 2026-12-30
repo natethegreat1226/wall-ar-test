@@ -56,6 +56,9 @@ struct PageTracker {
     /// How the paper is curled.
     private var outline = PageOutlineShape()
     private var lastLean = -Double.infinity
+    /// Where the paper is folded or lifted. The page stays a flat rectangle.
+    private(set) var bend = PageBend()
+    private var lastHeld = -Double.infinity
     private var lastLongerLook = -Double.infinity
     private var longerSheetSeen: Page?
     /// The plane that was measured. The paper can lie a little askew to it.
@@ -144,6 +147,10 @@ struct PageTracker {
         /// A sheet that sticks out this far was found at its full length.
         static let farFromRough: Float = 0.02
         static let longerInterval = 0.3
+        /// Seconds that a lifted page may stay where it is with too little to go by.
+        static let timeWithoutHold = 0.8
+        /// A corner that is this far off isn't just seen a little wrong.
+        static let cornerMoved: Float = 0.015
         /// How far off the table's height can be, as ARKit knows it.
         static let heightError: Float = 0.01
         /// A size that is off by more than this was a wrong first fit.
@@ -492,6 +499,7 @@ struct PageTracker {
     private mutating func carry(to newPage: Page, time: Double) {
         if let page {
             if page.largestCornerDistance(to: newPage) > Limits.jump { leftPlaces.append((page, time)) }
+            if page.largestCornerDistance(to: newPage) > Limits.smallShift { bend.reset() }
             scan.pageMoved(from: page.pose, to: newPage.pose)
             if page.width == newPage.width, page.height == newPage.height {
                 marksPose = marksPose.carried(from: page.pose, to: newPage.pose)
@@ -536,8 +544,9 @@ struct PageTracker {
 
     /// Compares the page with a new picture and corrects it. `time` is in seconds.
     /// While it's touched, the edges are less reliable than the marks.
-    mutating func follow(image: GrayImage, camera: CameraView, time: Double, isTouched: Bool = false) {
+    mutating func follow(image: GrayImage, camera: CameraView, time: Double, isTouched: Bool = false, hand: [Bool]? = nil) {
         if returnHome(image: image, camera: camera, time: time) { return }
+        if followBend(image: image, camera: camera, time: time, hand: hand) { return }
         let isHeldByMarks = followMarks(image: image, camera: camera, time: time)
         guard let page else { return }
 
@@ -566,7 +575,14 @@ struct PageTracker {
             if correctSize(view, time: time) { return }
         }
 
-        if isMeasured, !isTouched, correctHeight(view, time: time) { return }
+        if isMeasured || hasStandardSize, !isTouched {
+            let views = scan
+            if correctHeight(view, time: time) {
+                // The table was wrong, not the page's place on it.
+                if !isMeasured { scan = views }
+                return
+            }
+        }
         defer { lean(image: image, camera: camera, time: time, isTouched: isTouched) }
 
         if isHeldByMarks, !showsPush(page, in: view) {
@@ -630,6 +646,39 @@ struct PageTracker {
             steadier = Steadier()
             consider(solution.page, as: \.nearbyProposal, time: time)
         }
+    }
+
+    /// Follows a corner or an edge that is folded or lifted. While one is lifted,
+    /// only the part of the outline that lies still may move the page: the print
+    /// on the paper and the other edges go along with the hand. Returns true then.
+    private mutating func followBend(image: GrayImage, camera: CameraView, time: Double, hand: [Bool]?) -> Bool {
+        guard let page, isMeasured || hasStandardSize, !finder.isSensitive,
+              contrast ?? 0 > Limits.contrastForLean, time >= movingUntil
+        else {
+            bend.reset()
+            return false
+        }
+        let wasLifted = bend.isLifted
+        bend.look(at: page, image: image, camera: camera, finder: finder, hand: hand)
+        if bend.isHeld || !wasLifted { lastHeld = time }
+        guard bend.isLifted, time - lastHeld < Limits.timeWithoutHold else {
+            if bend.isLifted { bend.reset() }
+            return false
+        }
+        status = .following
+        lastSeen = time
+        nearbyProposal = nil
+        farProposal = nil
+        foundProposal = nil
+        restlessSince = nil
+        scan.pause()
+        sides = finder.findSides(of: page, in: image, camera: camera, searchDistance: PageFitter.search)
+        let pose = bend.pageShift.applied(to: page.pose)
+        lastShift = 0
+        scan.pageMoved(from: page.pose, to: pose)
+        marksPose = marksPose.carried(from: page.pose, to: pose)
+        self.page?.pose = pose
+        return true
     }
 
     /// Two places that look alike, such as the paper and a frame printed on it,
@@ -841,6 +890,12 @@ struct PageTracker {
     /// paper that was moved or turned further than `follow` looks.
     /// Returns false if the corners belong to something else.
     mutating func check(_ rough: Page, image: GrayImage, camera: CameraView, time: Double) -> Bool {
+        // A lifted edge takes one or two corners along. More than that, and the
+        // whole sheet was moved.
+        if bend.isLifted, let page {
+            let moved = zip(page.corners, rough.corners).filter { length($0 - $1) > Limits.cornerMoved }
+            if moved.count < 3 { return true }
+        }
         guard let page, let candidate = sameSheet(as: page, in: rough, image: image, camera: camera),
               let fitted = fitter.fit(candidate, image: image, camera: camera, freedom: .place)
         else { return false }

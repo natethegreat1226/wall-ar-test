@@ -43,6 +43,8 @@ actor PageWorker {
         var people: [Bool]?
         /// How the board should move on the wall, if at all.
         var wallShift: Shift?
+        /// Where the paper is folded or lifted.
+        var bend = PageBend()
         /// How many details of the wall are known, and how many agree right now.
         var wallDetails = 0
         var wallMatches = 0
@@ -57,6 +59,8 @@ actor PageWorker {
     private var lastSearch: TimeInterval = 0
     /// Whether a hand was on the page in the last look.
     private var isTouched = false
+    /// The squares of the page that it covered. Nil if nobody looked.
+    private var hand: [Bool]?
 
     /// While a page is followed, a fresh search is done this often, in seconds.
     private let searchInterval: TimeInterval = 0.5
@@ -116,6 +120,7 @@ actor PageWorker {
         }
 
         output.page = tracker.page
+        output.bend = tracker.bend
         output.status = tracker.status
         output.sides = tracker.sides
         output.mismatch = tracker.mismatch
@@ -127,6 +132,8 @@ actor PageWorker {
         output.scan = tracker.scan.state
         // The smallest hand that isn't noise, about the tip of a pen.
         isTouched = output.handShare > 0.004
+        // Close up, Apple's detection sometimes takes the whole sheet for a person.
+        hand = output.handShare < 0.7 ? output.people ?? output.covered : nil
         output.milliseconds = Date().timeIntervalSince(start) * 1000
         return output
     }
@@ -146,7 +153,7 @@ actor PageWorker {
     }
 
     private func followPage(_ input: Input, _ image: GrayImage) {
-        tracker.follow(image: image, camera: input.camera, time: input.time, isTouched: isTouched)
+        tracker.follow(image: image, camera: input.camera, time: input.time, isTouched: isTouched, hand: hand)
 
         // It's slow, and not needed while the page's edges are in place.
         let isInPlace = tracker.isMeasured && tracker.status == .following && tracker.lastShift < 0.003

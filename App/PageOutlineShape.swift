@@ -35,6 +35,11 @@ struct PageOutlineShape {
         static let mostApproach: Float = 0.08
     }
 
+    init() {}
+
+    /// A shape that's known already.
+    init(offsets: [[Float]]) { self.offsets = offsets }
+
     /// Forgets the shape when the camera has moved too far.
     mutating func adapt(to page: Page, camera: CameraView) {
         let from = camera.position - page.pose.center

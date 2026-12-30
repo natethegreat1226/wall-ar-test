@@ -454,6 +454,38 @@ var draggedAway = PictureLayout(right: 0.5, up: -0.9)
 draggedAway.keepOnPage(width: 0.2, height: 0.3)
 check(draggedAway.right == 0.1 && draggedAway.up == -0.15 && !cut(draggedAway).isEmpty, "crop: a picture can't be dragged off the page")
 
+// A folded corner is cut out of the picture, and a lifted edge bends it.
+func shownArea(_ shape: PictureShape) -> Float {
+    stride(from: 0, to: shape.triangles.count, by: 3).reduce(0) { sum, i in
+        sum + shapeArea((0..<3).map { shape.corners[Int(shape.triangles[i + $0])] })
+    }
+}
+func onPage(_ layout: PictureLayout, _ bend: PageBend) -> PictureShape {
+    layout.shapeOnPage(width: 0.2, height: 0.3, pictureSize: (0.2, 0.3), bend: bend)
+}
+check(onPage(PictureLayout(), PageBend()).triangles.count == 6, "bend: a flat page needs two triangles")
+for corner in 0..<4 {
+    let bend = PageBend(folds: [PageBend.Fold(corner: corner, alongNext: 0.06, alongPrevious: 0.05)])
+    // The corner is gone, and it hides as much again where it lies now.
+    let area = shownArea(onPage(PictureLayout(), bend))
+    check(abs(area - (0.06 - 0.003)) < 2e-5, "fold: corner \(corner) leaves \(area)")
+}
+let foldAside = PageBend(folds: [PageBend.Fold(corner: 2, alongNext: 0.06, alongPrevious: 0.05)])
+let turnedByHalf = onPage(PictureLayout(rotation: .pi), foldAside)
+check(abs(shownArea(turnedByHalf) - 0.057) < 2e-5 && !turnedByHalf.corners.contains { $0.x < -0.099 && $0.y > 0.149 },
+      "fold: the paper's corner is cut out, not the picture's")
+// The lower edge is lifted on the right, by up to 4 cm.
+var liftOffsets = [[Float]](repeating: [Float](repeating: 0, count: PageBend.places), count: 4)
+liftOffsets[2] = (0..<PageBend.places).map { max(0, 1 - Float($0) / 30) * -0.04 }
+let liftBend = PageBend(offsets: liftOffsets)
+let bentShape = onPage(PictureLayout(), liftBend)
+func drawnAt(_ spot: SIMD2<Float>) -> SIMD2<Float>? {
+    zip(bentShape.spots, bentShape.corners).first { abs($0.0.x - spot.x) < 1e-4 && abs($0.0.y - spot.y) < 1e-4 }?.1
+}
+check(abs((drawnAt([0.1, -0.15])?.y ?? 9) + 0.11) < 0.003, "lift: the lifted corner is drawn 4 cm higher")
+check(drawnAt([-0.1, -0.15]) == [-0.1, -0.15] && drawnAt([0, 0.15]) == [0, 0.15], "lift: the rest stays")
+check(zip(bentShape.spots, bentShape.corners).allSatisfy { abs($0.x - $1.x) < 0.041 && $1.y >= $0.y - 1e-5 }, "lift: nothing else moves away")
+
 // Reports stay when the app is closed.
 let reportFolder = FileManager.default.temporaryDirectory.appendingPathComponent("reports-\(UUID())")
 let firstStart = Date(timeIntervalSince1970: 1_000_000.4)

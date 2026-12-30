@@ -13,8 +13,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.traceoverlay.wallartest
-        MARKETING_VERSION: "26.0"
-        CURRENT_PROJECT_VERSION: "26"
+        MARKETING_VERSION: "27.0"
+        CURRENT_PROJECT_VERSION: "27"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
     info:

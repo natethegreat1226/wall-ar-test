@@ -24,7 +24,7 @@ struct EdgeFinder {
         /// The typical step in brightness from the paper to the table.
         var step: Float = 0
         /// Every clear step to the table that was seen, also beside the line.
-        var steps: [(place: Int, pixel: Pixel)] = []
+        var steps: [(place: Int, pixel: Pixel, drop: Float)] = []
 
         /// Most of it is a thin line, so it could be printed on the paper.
         var isThinLine: Bool { lastingPoints * 2 < points.count }
@@ -69,13 +69,16 @@ struct EdgeFinder {
         var drop: Float
     }
 
-    /// - Parameter searchDistance: how far from the expected edge to look, in metres.
+    /// - Parameters:
+    ///   - searchDistance: how far from the expected edge to look, in metres.
+    ///   - only: the sides to look at. The others come back empty.
     func findSides(
         of page: Page,
         in image: GrayImage,
         camera: CameraView,
         searchDistance: Float,
-        outline: PageOutlineShape? = nil
+        outline: PageOutlineShape? = nil,
+        only: Set<Int>? = nil
     ) -> [Side] {
         let corners = page.corners.compactMap(camera.pixel)
         guard corners.count == 4 else { return [] }
@@ -86,7 +89,8 @@ struct EdgeFinder {
         let reach = min(90, max(10, wantedReach))
 
         return (0..<4).map { index in
-            findSide(
+            if let only, !only.contains(index) { return Side(index: index) }
+            return findSide(
                 index: index,
                 from: corners[index],
                 to: corners[(index + 1) % 4],
@@ -139,7 +143,7 @@ struct EdgeFinder {
             guard let steps else { continue }
 
             side.isVisible[place] = false
-            for step in steps where step.lasts { side.steps.append((place, position(of: place) + bend + outward * step.offset)) }
+            for step in steps where step.lasts { side.steps.append((place, position(of: place) + bend + outward * step.offset, step.drop)) }
             candidates += steps.map { Candidate(place: place, offset: $0.offset, weight: $0.weight, lasts: $0.lasts, drop: $0.drop) }
         }
 

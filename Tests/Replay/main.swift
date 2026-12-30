@@ -78,8 +78,10 @@ let fitter = {
 }()
 var tracker = PageTracker()
 var log = ""
+var bentGrids = ""
 var searchTimes: [Double] = []
 var followTimes: [Double] = []
+var bentLooks = 0
 var sidesSaved: Set<PageScan.Zone> = []
 
 for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil && picture.page != nil {
@@ -105,7 +107,9 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
         }
         guard tracker.page != nil else { return }
         var before = Date()
-        tracker.follow(image: image, camera: view, time: picture.time, isTouched: picture.handShare > 0.004)
+        tracker.follow(image: image, camera: view, time: picture.time, isTouched: picture.handShare > 0.004,
+                       hand: picture.handShare < 0.7 ? picture.people.map { TestClip.unpacked($0, count: HandMask.columns * HandMask.rows) } : nil)
+        if !tracker.bend.isFlat { bentLooks += 1 }
         followTimes.append(Date().timeIntervalSince(before) * 1000)
 
         var reference = tracker.page!
@@ -122,6 +126,23 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
             page.map { $0.corners.compactMap(view.pixel).map { "\($0.x),\($0.y)" }.joined(separator: " ") } ?? "-"
         }
         log += "\(index);\(picture.time);\(text(recorded));\(text(page));\(text(found?.page))\n"
+        // How the picture is bent and cropped: a grid, and what a fold hides.
+        if index % 5 == 0 {
+            var lines: [String] = []
+            for i in 0..<18 {
+                lines.append((0...16).compactMap { step -> String? in
+                    let a = Float(i % 9) / 8 - 0.5, b = Float(step) / 16 - 0.5
+                    var spot = i < 9 ? SIMD2(a * page.width, b * page.height) : SIMD2(b * page.width, a * page.height)
+                    spot += tracker.bend.shift(at: spot, width: page.width, height: page.height)
+                    return view.pixel(of: page.point(spot)).map { "\($0.x),\($0.y)" }
+                }.joined(separator: " "))
+            }
+            for fold in tracker.bend.folds {
+                let shape = PageBend.shape(of: fold, width: page.width, height: page.height)
+                lines.append("F " + shape.compactMap { view.pixel(of: page.point($0)) }.map { "\($0.x),\($0.y)" }.joined(separator: " "))
+            }
+            bentGrids += "\(index);" + lines.joined(separator: ";") + "\n"
+        }
         for zone in tracker.scan.state.doneZones.subtracting(sidesSaved) {
             print(String(format: "%5.2f s  side saved: %@", picture.time, zone.rawValue))
         }
@@ -139,9 +160,11 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
 }
 if arguments.count > 3 {
     try log.write(toFile: arguments[3], atomically: false, encoding: .utf8)
+    try bentGrids.write(toFile: arguments[3] + ".bend", atomically: false, encoding: .utf8)
 }
 followTimes.sort()
 searchTimes.sort()
 print("size \(tracker.page!.width) x \(tracker.page!.height)")
 print("saved sides: \(tracker.scan.state.doneZones.map(\.rawValue).sorted())")
+print("bent or folded: \(bentLooks) of \(followTimes.count) looks")
 print("ms: follow \(followTimes[followTimes.count / 2]), at most \(followTimes.last!); search \(searchTimes[searchTimes.count / 2])")

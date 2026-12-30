@@ -74,6 +74,17 @@ func halfRedImage() -> CGImage {
     return context.makeImage()!
 }
 
+func solidRedImage() -> CGImage {
+    let context = CGContext(
+        data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+    return context.makeImage()!
+}
+
 /// Only the upper left quarter is red, so a turned or mirrored picture is noticed.
 func quarterRedImage() -> CGImage {
     let context = CGContext(
@@ -135,7 +146,7 @@ func testDrawing() throws {
     let part: [SIMD2<Float>] = [[-0.2, -0.4], [0.4, -0.4], [0.4, 0.2], [-0.2, 0.2]]
     for isCropped in [false, true] {
         let name = isCropped ? "crop" : "whole"
-        picture.show(quarter, size: [0.8, 0.8], part: isCropped ? part : nil, opacity: 1)
+        picture.show(quarter, size: [0.8, 0.8], shape: isCropped ? PictureShape(part) : nil, opacity: 1)
         let red = try studio.color(x: 0.4, y: 0.4)
         check(red.x > 180 && red.z < 90, "\(name): the red quarter is in its place, \(red)")
         let below = try studio.color(x: 0.4, y: 0.6)
@@ -149,6 +160,25 @@ func testDrawing() throws {
         check(hidden.x < 60, "\(name): the hand mask still fits, \(hidden)")
         picture.applyMask(nil)
     }
+    // The lower right corner of the paper is folded over: nothing shows there.
+    let fold = PageBend(folds: [PageBend.Fold(corner: 2, alongNext: 0.3, alongPrevious: 0.3)])
+    let layout = PictureLayout()
+    let folded = layout.shapeOnPage(width: 0.8, height: 0.8, pictureSize: (0.8, 0.8), bend: fold)
+    picture.show(solidRedImage(), size: [0.8, 0.8], shape: folded, opacity: 1)
+    let corner = try studio.color(x: 0.85, y: 0.85)
+    let flap = try studio.color(x: 0.63, y: 0.63)
+    let middle = try studio.color(x: 0.45, y: 0.45)
+    check(corner.x < 60 && flap.x < 60, "fold: the folded corner is cut out, \(corner) \(flap)")
+    check(middle.x > 180, "fold: the rest shows, \(middle)")
+
+    // The lower edge is lifted by 0.2, so the picture ends higher up.
+    var offsets = [[Float]](repeating: [Float](repeating: 0, count: PageBend.places), count: 4)
+    offsets[2] = offsets[2].map { _ in -0.2 }
+    let lifted = layout.shapeOnPage(width: 0.8, height: 0.8, pictureSize: (0.8, 0.8), bend: PageBend(offsets: offsets))
+    picture.show(quarter, size: [0.8, 0.8], shape: lifted, opacity: 1)
+    let inside = try studio.color(x: 0.4, y: 0.35)
+    let beyond = try studio.color(x: 0.4, y: 0.47)
+    check(inside.x > 180 && beyond.x < 60, "lift: the picture bends with the paper, \(inside) \(beyond)")
     picture.show(halfRedImage(), size: [0.8, 0.8], opacity: 1)
 
     // A moving hand changes the mask with every camera picture.
