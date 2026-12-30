@@ -51,6 +51,13 @@ struct PageTracker {
 
     /// From `correctHeight`: the paper lies higher or lower than thought.
     private var heightProposal: Proposal?
+    /// What's printed and drawn on the page, and where that says the page is.
+    private var printMemory = PrintMemory()
+    private var printProposal: Proposal?
+    /// The print said where the page is, and the edges haven't confirmed it yet.
+    private var isRoughlyPlaced = false
+    private var lastPrintLook = -Double.infinity
+    private var lastPrintLesson = -Double.infinity
 
     private var steadier = Steadier()
     /// How the paper is curled.
@@ -166,6 +173,9 @@ struct PageTracker {
         static let push: Float = 0.007
         /// Seconds without a push until the page counts as lying still again.
         static let pushEnds = 0.3
+        static let nudge: Float = 0.05
+        static let printInterval = 0.1
+        static let printLessonInterval = 2.0
         /// Seconds between two searches over the whole table.
         static let searchInterval = 0.09
         /// So many searches are quick. After them it's slower, to spare the battery.
@@ -394,9 +404,10 @@ struct PageTracker {
         // right one, but they fit together less well.
         // With the paper's own contrast, faint paper is found next to darker things.
         // Without it, shadows help. So they take turns.
-        guard let found = fitter.search(
+        guard var found = fitter.search(
             for: page, contrast: searchesInVain % 2 == 1 ? contrast : nil, image: image, camera: camera
         ) else { return false }
+        found.page = found.page.upright(like: page.pose.up)
         let isSure = isBelievable(found) || isRestless && found.mismatch < mismatch / 2
             && isBelievable(found, pointsMore: -Limits.pointsToSpare)
         guard isSure || isFaintButLikely(found), !isJumpingBack(to: found.page, time: time) else { return false } // One bad picture doesn't undo what was seen before.
@@ -499,7 +510,8 @@ struct PageTracker {
     private mutating func carry(to newPage: Page, time: Double) {
         if let page {
             if page.largestCornerDistance(to: newPage) > Limits.jump { leftPlaces.append((page, time)) }
-            if page.largestCornerDistance(to: newPage) > Limits.smallShift { bend.reset() }
+            let distance = page.largestCornerDistance(to: newPage)
+            if distance > Limits.smallShift { bend.reset(keepsFolds: distance < Limits.nudge) }
             scan.pageMoved(from: page.pose, to: newPage.pose)
             if page.width == newPage.width, page.height == newPage.height {
                 marksPose = marksPose.carried(from: page.pose, to: newPage.pose)
@@ -545,6 +557,7 @@ struct PageTracker {
     /// Compares the page with a new picture and corrects it. `time` is in seconds.
     /// While it's touched, the edges are less reliable than the marks.
     mutating func follow(image: GrayImage, camera: CameraView, time: Double, isTouched: Bool = false, hand: [Bool]? = nil) {
+        defer { learnPrint(image: image, camera: camera, time: time, hand: hand) }
         if returnHome(image: image, camera: camera, time: time) { return }
         if followBend(image: image, camera: camera, time: time, hand: hand) { return }
         let isHeldByMarks = followMarks(image: image, camera: camera, time: time)
@@ -595,6 +608,7 @@ struct PageTracker {
             status = .holding
             nearbyProposal = nil
             scan.pause()
+            if findByPrint(image: image, camera: camera, time: time) { return }
             searchTable(image: image, camera: camera, time: time)
             return
         }
@@ -607,9 +621,13 @@ struct PageTracker {
             status = .holding
             nearbyProposal = nil
             scan.pause()
+            if findByPrint(image: image, camera: camera, time: time) { return }
             searchTable(image: image, camera: camera, time: time)
             return
         }
+
+        // The edges want the page far away. The print knows whether that's true.
+        if lastShift >= Limits.push, findByPrint(image: image, camera: camera, time: time) { return }
 
         // Two sides that fit can be anything, and so can edges that never come to
         // rest. Look around whether the page is elsewhere.
@@ -659,7 +677,7 @@ struct PageTracker {
             return false
         }
         let wasLifted = bend.isLifted
-        bend.look(at: page, image: image, camera: camera, finder: finder, hand: hand)
+        bend.look(at: page, image: image, camera: camera, finder: finder, hand: hand, print: printMemory)
         if bend.isHeld || !wasLifted { lastHeld = time }
         guard bend.isLifted, time - lastHeld < Limits.timeWithoutHold else {
             if bend.isLifted { bend.reset() }
@@ -734,6 +752,50 @@ struct PageTracker {
         }
     }
 
+    /// The edges don't say where the page is, such as when a fold and a hand hide
+    /// two of them. What's printed and drawn on the page often does.
+    private mutating func findByPrint(image: GrayImage, camera: CameraView, time: Double) -> Bool {
+        guard let page, isMeasured, time - lastPrintLook >= Limits.printInterval else { return false }
+        lastPrintLook = time
+        guard let shift = printMemory.find(near: page, image: image, camera: camera) else {
+            printProposal = nil
+            return false
+        }
+        var found = page
+        found.pose = shift.applied(to: page.pose)
+        // Twice, so that a page that's still being pushed isn't put down halfway.
+        if let earlier = printProposal, earlier.page.largestCornerDistance(to: found) < Limits.smallShift {
+            // Print is good to half a millimetre, edges are better where they show.
+            let seen = finder.findSides(of: found, in: image, camera: camera, searchDistance: PageFitter.search)
+            if seen.filter(\.isClear).count >= 3,
+               let (exact, _) = place(found, in: PageSolver.View(camera: camera, sides: seen)),
+               exact.page.largestCornerDistance(to: found) < Limits.smallShift {
+                found = exact.page
+                isRoughlyPlaced = false
+            } else {
+                isRoughlyPlaced = true
+            }
+            carry(to: found, time: time)
+            printProposal = nil
+            steadier = Steadier()
+            status = .following
+            lastSeen = time
+            return true
+        }
+        printProposal = Proposal(page: found, firstSeen: time, count: 1)
+        return false
+    }
+
+    /// Remembers what's on the page while there's no doubt about its place.
+    private mutating func learnPrint(image: GrayImage, camera: CameraView, time: Double, hand: [Bool]?) {
+        guard let page, isMeasured, status == .following, lastShift < Limits.smallShift / 2, bend.isFlat,
+              mismatch < Limits.mismatch, visiblePoints >= Limits.pointsWhenGone,
+              time - lastPrintLesson >= Limits.printLessonInterval
+        else { return }
+        lastPrintLesson = time
+        printMemory.learn(page, image: image, camera: camera, hand: hand)
+    }
+
     /// Keeps up with a paper that somebody is pushing right now. Returns false
     /// if the page lies still.
     private mutating func followPush(to new: Page, isCertain: Bool, time: Double) -> Bool {
@@ -793,7 +855,12 @@ struct PageTracker {
         if let step = steadier.step(towards: Shift(from: page.pose, to: new.pose)) {
             var part = step * share
             part.turn = step.turn * (shareOfTurn ?? share)
-            self.page?.pose = part.applied(to: page.pose)
+            let pose = part.applied(to: page.pose)
+            // The rest of a push belongs to the push, so the old views go along.
+            if isRoughlyPlaced { scan.pageMoved(from: page.pose, to: pose) }
+            self.page?.pose = pose
+        } else if sides.filter(\.isClear).count >= 3 {
+            isRoughlyPlaced = false
         }
     }
 
@@ -925,7 +992,8 @@ struct PageTracker {
         camera: CameraView
     ) -> Page? {
         let isTurned = (rough.width > rough.height) != (page.width > page.height)
-        var result = isTurned ? rough.turnedQuarter(towards: page.pose.up) : rough
+        var result = (isTurned ? rough.turnedQuarter(towards: page.pose.up) : rough)
+            .upright(like: page.pose.up)
 
         guard var scale = scale(of: result, comparedTo: page) else { return nil }
 

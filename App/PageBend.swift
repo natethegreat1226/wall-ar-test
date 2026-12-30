@@ -39,9 +39,11 @@ struct PageBend: Equatable {
         if offsets.count == 4 { self.offsets = offsets }
         self.folds = folds
         isLifted = offsets.count == 4
+        isBent = isLifted
+        drawnShare = isLifted ? 1 : 0
     }
 
-    static func == (a: PageBend, b: PageBend) -> Bool { a.offsets == b.offsets && a.folds == b.folds }
+    static func == (a: PageBend, b: PageBend) -> Bool { a.offsets == b.offsets && a.folds == b.folds && a.drawnShare == b.drawnShare }
 
     private enum Limits {
         /// How far the edge can go from one look to the next, in metres.
@@ -56,17 +58,49 @@ struct PageBend: Equatable {
         static let placesAway = 10
         static let placesAtCorner = 4
         /// Smaller differences are curl and noise, and stay out of the picture.
-        static let flat: Float = 0.0025
+        static let flat: Float = 0.004
+        /// How far into the picture a bent edge reaches, at least and compared with
+        /// how far it has moved.
+        static let shallowest: Float = 0.03
+        static let depth: Float = 5
+        /// The picture only bends when a lift is seen this often in a row, and
+        /// lies flat again after this many looks without one.
+        static let looksToBend = 4
+        static let looksToFlatten = 6
         static let most: Float = 0.09
         static let share: Float = 0.5
         static let looksForFold = 3
+        /// Differences in brightness, from 0 to 255: at the edge of a fold, at the
+        /// white back of the paper on white paper, and in the shadow of a fold.
+        /// How much brighter or darker than the rest the table may be there.
+        static let likeTable: Float = 0.18
+        static let plainFold: Float = 0.85
+        static let clearStep: Float = 10
+        static let paleStep: Float = 4
+        static let shadowStep: Float = 25
         static let looksToUnfold = 3
-        static let smallestFold: Float = 0.02
+        static let smallestFold: Float = 0.03
         static let largestFold: Float = 0.13
     }
 
     /// The paper lies flat, as far as anybody can see.
-    var isFlat: Bool { folds.isEmpty && !isLifted }
+    var isFlat: Bool { folds.isEmpty && !isLifted && drawnShare == 0 }
+
+    /// How much of the bend shows in the picture, from 0 to 1.
+    private(set) var drawnShare: Float = 0
+    /// Whether the picture is bent. Unlike `isLifted`, it doesn't switch to and fro.
+    private(set) var isBent = false
+    /// How many looks in a row didn't agree with `isBent`.
+    private var otherLooks = 0
+
+    private mutating func settle() {
+        otherLooks = isLifted == isBent ? 0 : otherLooks + 1
+        if otherLooks >= (isBent ? Limits.looksToFlatten : Limits.looksToBend) {
+            isBent.toggle()
+            otherLooks = 0
+        }
+        drawnShare = isBent ? min(1, drawnShare + 0.2) : max(0, drawnShare - 0.2)
+    }
 
     /// Part of the outline has left its place, but the rest shows where the page is.
     private(set) var isLifted = false
@@ -86,11 +120,11 @@ struct PageBend: Equatable {
 
     /// `hand` says for every square of HandMask whether a hand is there. The side
     /// of a hand on the paper looks just like an edge that is bent inwards.
-    mutating func look(at page: Page, image: GrayImage, camera: CameraView, finder: EdgeFinder, hand: [Bool]? = nil) {
+    mutating func look(at page: Page, image: GrayImage, camera: CameraView, finder: EdgeFinder, hand: [Bool]? = nil, print: PrintMemory? = nil) {
         let lengths = [page.width, page.height, page.width, page.height]
         let flatSides = finder.findSides(of: page, in: image, camera: camera, searchDistance: 0.006)
         guard flatSides.count == 4 else { return }
-        findFolds(page, flatSides, lengths, image, camera)
+        findFolds(page, flatSides.map { withoutHand($0, lengths, hand) }, lengths, image, camera, print)
 
         var bent = finder.findSides(
             of: page, in: image, camera: camera, searchDistance: Limits.reach, outline: PageOutlineShape(offsets: offsets)
@@ -124,10 +158,16 @@ struct PageBend: Equatable {
             )
         }
         separate(page)
+        settle()
     }
 
     /// The page was put somewhere else, so what was known about its edges is over.
-    mutating func reset() { self = PageBend() }
+    /// A fold goes along with the paper, if it was only nudged.
+    mutating func reset(keepsFolds: Bool = false) {
+        let known = folds
+        self = PageBend()
+        if keepsFolds { folds = known }
+    }
 
     /// Splits what the outline did into a movement of the whole sheet and the rest.
     private mutating func separate(_ page: Page) {
@@ -345,8 +385,19 @@ struct PageBend: Equatable {
 
     // MARK: - Folded corners
 
+    /// An arm across the page has edges, too.
+    private func withoutHand(_ side: EdgeFinder.Side, _ lengths: [Float], _ hand: [Bool]?) -> EdgeFinder.Side {
+        guard let hand else { return side }
+        var result = side
+        for place in 0..<Self.places where Self.isHand(hand, side.index, Self.position(of: place), 0) {
+            result.isVisible[place] = false
+        }
+        return result
+    }
+
     private mutating func findFolds(
-        _ page: Page, _ sides: [EdgeFinder.Side], _ lengths: [Float], _ image: GrayImage, _ camera: CameraView
+        _ page: Page, _ sides: [EdgeFinder.Side], _ lengths: [Float], _ image: GrayImage, _ camera: CameraView,
+        _ print: PrintMemory?
     ) {
         for corner in 0..<4 {
             let next = sides[corner], previous = sides[(corner + 3) % 4]
@@ -383,7 +434,7 @@ struct PageBend: Equatable {
             }
             guard a > Limits.smallestFold, b > Limits.smallestFold,
                   a < Limits.largestFold, b < Limits.largestFold,
-                  let fold = bestFold(page, corner, a, b, image, camera)
+                  let fold = bestFold(page, corner, a, b, image, camera, print)
             else {
                 foldLooks[corner] = nil
                 continue
@@ -409,7 +460,8 @@ struct PageBend: Equatable {
     /// closely around the best ones. A fold shows a line between the two ends, and
     /// the two edges of the corner lying on the paper.
     private func bestFold(
-        _ page: Page, _ corner: Int, _ next: Float, _ previous: Float, _ image: GrayImage, _ camera: CameraView
+        _ page: Page, _ corner: Int, _ next: Float, _ previous: Float, _ image: GrayImage, _ camera: CameraView,
+        _ print: PrintMemory?
     ) -> Fold? {
         typealias Try = (next: Float, previous: Float, score: Float)
         // A bright spot on the table can hide the last 2 cm of a side, so the fold
@@ -420,22 +472,23 @@ struct PageBend: Equatable {
                 let a = next + Float(i) * 0.0045, b = previous + Float(j) * 0.0045
                 let seen = edges(page, corner, a, b, image, camera, distance: 0.003)
                 guard seen.line > 0.5, seen.flap > 0.3 else { continue }
-                rough.append((a, b, seen.line + seen.flap))
+                rough.append((a, b, 2 * seen.line + seen.flap))
             }
         }
         var best: Try?
-        for start in rough.sorted(by: { $0.score > $1.score }).prefix(3) {
+        for start in rough.sorted(by: { $0.score > $1.score }).prefix(5) {
             for i in -2...2 {
                 for j in -2...2 {
                     let a = start.next + Float(i) * 0.0015, b = start.previous + Float(j) * 0.0015
                     let seen = edges(page, corner, a, b, image, camera, distance: 0.0012)
-                    guard seen.line > 0.6, seen.flap > 0.3 else { continue }
-                    let score = seen.line + seen.flap
+                    guard seen.line > 0.6, seen.flap > 0.2 else { continue }
+                    // The fold itself counts more than the edges behind it.
+                    let score = (seen.line > Limits.plainFold ? 3 : 2) * seen.line + seen.flap
                     if score > best?.score ?? 0 { best = (a, b, score) }
                 }
             }
         }
-        guard let best else { return nil }
+        guard let best, showsTable(page, corner, best.next, best.previous, image, camera) else { return nil }
         // Then where the tip lies: nearer to the fold, or to one side.
         var fold = Fold(corner: corner, alongNext: best.next, alongPrevious: best.previous)
         let shape = Self.shape(of: fold, width: page.width, height: page.height)
@@ -443,22 +496,67 @@ struct PageBend: Equatable {
         let along = line / (line * line).sum().squareRoot()
         var back = SIMD2(along.y, -along.x)
         if ((shape[2] - shape[1]) * back).sum() > 0 { back = -back }
-        var bestFlap: Float = 0, weaker: Float = 0
-        for (step, range) in [(Float(0.004), 4), (0.0015, 2)] {
-            let middle = fold.tip
-            for i in -range...range {
-                for j in (range == 4 ? 0 : -range)...(range + 1) {
-                    let tip = middle + along * (Float(i) * step) + back * (Float(j) * step)
-                    let one = edge(page, shape[1], shape[2] + tip, image, camera, distance: step / 2)
-                    let other = edge(page, shape[3], shape[2] + tip, image, camera, distance: step / 2)
-                    // Without a clear difference, the mirror image is the better guess.
-                    let score = (one + other) / 2 - (tip * tip).sum().squareRoot() * 4
-                    if score > bestFlap { bestFlap = score; fold.tip = tip; weaker = min(one, other) }
+        func findTip(_ step: Float) -> (tip: SIMD2<Float>, flap: Float, weaker: Float) {
+            var best = (tip: SIMD2<Float>.zero, flap: Float(0), weaker: Float(0))
+            for (move, range) in [(Float(0.004), 4), (0.0015, 2)] {
+                let middle = best.tip
+                best.flap = 0
+                for i in -range...range {
+                    for j in (range == 4 ? 0 : -range)...(range + 1) {
+                        let tip = middle + along * (Float(i) * move) + back * (Float(j) * move)
+                        let one = edge(page, shape[1], shape[2] + tip, image, camera, distance: move / 2, step: step)
+                        let other = edge(page, shape[3], shape[2] + tip, image, camera, distance: move / 2, step: step)
+                        // Without a clear difference, the mirror image is the better guess.
+                        let score = (one + other) / 2 - (tip * tip).sum().squareRoot() * 4
+                        if score > best.flap { best = (tip, score, min(one, other)) }
+                    }
                 }
             }
-            if range == 4 { bestFlap = 0 }
+            return best
         }
-        return bestFlap > 0.6 && weaker > 0.5 ? fold : nil
+        let clear = findTip(Limits.clearStep)
+        fold.tip = clear.tip
+        if clear.flap > 0.6, clear.weaker > 0.5 { return fold }
+
+        // The edges of a white back on white paper are faint. Then the fold has to be
+        // plain to see, and what was printed and drawn there has to be gone.
+        guard let print, crease(page, shape[1], shape[3], image, camera, distance: 0.0012).share > Limits.plainFold else {
+            return nil
+        }
+        fold.tip = findTip(Limits.paleStep).tip
+        let hidden = Self.shape(of: fold, width: page.width, height: page.height)
+        return print.isGone(in: hidden, page: page, image: image, camera: camera) ? fold : nil
+    }
+
+    /// Behind a folded corner the table shows. Tape on a corner also has straight
+    /// edges, but it's darker or brighter than the table.
+    private func showsTable(
+        _ page: Page, _ corner: Int, _ next: Float, _ previous: Float, _ image: GrayImage, _ camera: CameraView
+    ) -> Bool {
+        let shape = Self.shape(
+            of: Fold(corner: corner, alongNext: next, alongPrevious: previous), width: page.width, height: page.height
+        )
+        func light(_ spot: SIMD2<Float>) -> Float? { camera.pixel(of: page.point(spot)).flatMap(image.brightness) }
+        func middle(_ values: [Float]) -> Float? { values.count < 4 ? nil : values.sorted()[values.count / 2] }
+        // The part next to the corner is out of reach of the fold's shadow.
+        var inside: [Float] = [], outside: [Float] = []
+        for (a, b) in [(0.15, 0.15), (0.15, 0.4), (0.4, 0.15), (0.3, 0.3), (0.1, 0.6), (0.6, 0.1)] as [(Float, Float)] {
+            if let value = light(shape[0] + (shape[1] - shape[0]) * a + (shape[3] - shape[0]) * b) { inside.append(value) }
+        }
+        let corners: [SIMD2<Float>] = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map { $0 * [page.width / 2, page.height / 2] }
+        for side in [corner, (corner + 3) % 4] {
+            let from = corners[side], to = corners[(side + 1) % 4]
+            let along = to - from
+            let outward = SIMD2(-along.y, along.x) / (along * along).sum().squareRoot()
+            // Tape sticks out over the page.
+            let atCorner = side == corner ? next / 2 : (along * along).sum().squareRoot() - previous / 2
+            if let value = light(from + along / (along * along).sum().squareRoot() * atCorner + outward * 0.006) { inside.append(value) }
+            for share in [0.4, 0.5, 0.6] as [Float] {
+                if let value = light(from + along * share + outward * 0.012) { outside.append(value) }
+            }
+        }
+        guard let table = middle(outside), !inside.isEmpty else { return true }
+        return inside.filter { abs($0 - table) < Limits.likeTable * table }.count * 4 >= inside.count * 3
     }
 
     /// How much of the fold's line and of the turned corner's two edges can be seen.
@@ -469,32 +567,59 @@ struct PageBend: Equatable {
         guard min(next, previous) > max(Limits.smallestFold, 0.3 * max(next, previous)) else { return (0, 0) }
         let fold = Fold(corner: corner, alongNext: next, alongPrevious: previous)
         let shape = Self.shape(of: fold, width: page.width, height: page.height)
-        let line = edge(page, shape[1], shape[3], image, camera, distance: distance)
+        let (line, isShadow) = crease(page, shape[1], shape[3], image, camera, distance: distance)
         guard line > 0.5 else { return (line, 0) }
-        let one = edge(page, shape[1], shape[2], image, camera, distance: distance)
-        let other = edge(page, shape[3], shape[2], image, camera, distance: distance)
+        let step = isShadow || line > Limits.plainFold ? Limits.paleStep : Limits.clearStep
+        let one = edge(page, shape[1], shape[2], image, camera, distance: distance, step: step)
+        let other = edge(page, shape[3], shape[2], image, camera, distance: distance, step: step)
         return (line, (one + other) / 2)
+    }
+
+    /// How much of a fold's line can be seen. If the paper's back is as bright as
+    /// the table, there's no edge, but the raised fold still has a thin shadow.
+    private func crease(
+        _ page: Page, _ a: SIMD2<Float>, _ b: SIMD2<Float>, _ image: GrayImage, _ camera: CameraView, distance: Float
+    ) -> (share: Float, isShadow: Bool) {
+        let clear = edge(page, a, b, image, camera, distance: distance)
+        guard clear < 0.9, let from = camera.pixel(of: page.point(a)), let to = camera.pixel(of: page.point(b)) else {
+            return (clear, false)
+        }
+        let along = to - from, size = b - a
+        let length = (along * along).sum().squareRoot()
+        guard length > 12 else { return (clear, false) }
+        let across = Pixel(along.y, -along.x) / length
+        let reach = max(3, Int((length / max(1e-3, (size * size).sum().squareRoot()) * distance).rounded()))
+        var dark = 0
+        for i in 0..<24 {
+            let middle = from + along * (0.08 + 0.84 * Float(i) / 23)
+            func value(_ offset: Int) -> Float { image.brightness(at: middle + across * Float(offset)) ?? 0 }
+            let darkest = (-reach...reach).map(value).min() ?? 0
+            if min(value(reach + 6), value(-reach - 6)) - darkest > Limits.shadowStep { dark += 1 }
+        }
+        let shadow = Float(dark) / 24
+        // A shadow has to be nearly complete, because drawings are full of lines.
+        return shadow > 0.85 && shadow > clear ? (shadow, true) : (clear, false)
     }
 
     /// How much of a line on the page is an edge, compared at a distance in metres.
     private func edge(
-        _ page: Page, _ a: SIMD2<Float>, _ b: SIMD2<Float>, _ image: GrayImage, _ camera: CameraView, distance: Float
+        _ page: Page, _ a: SIMD2<Float>, _ b: SIMD2<Float>, _ image: GrayImage, _ camera: CameraView, distance: Float,
+        step: Float = Limits.clearStep
     ) -> Float {
         guard let from = camera.pixel(of: page.point(a)), let to = camera.pixel(of: page.point(b)) else { return 0 }
         let along = to - from, size = b - a
         let pixels = ((along * along).sum() / max(1e-6, (size * size).sum())).squareRoot() * distance
-        return Self.edgeShare(from: from, to: to, distance: pixels, image: image)
+        return Self.edgeShare(from: from, to: to, distance: pixels, step: step, image: image)
     }
 
     /// The share of a line where the brightness changes right there. Compares two
     /// strips next to the line, so that a thin drawn line doesn't count.
-    private static func edgeShare(from: Pixel, to: Pixel, distance: Float, image: GrayImage) -> Float {
+    private static func edgeShare(from: Pixel, to: Pixel, distance: Float, step: Float, image: GrayImage) -> Float {
         let along = to - from
         let length = (along * along).sum().squareRoot()
         guard length > 12 else { return 0 }
         let across = Pixel(along.y, -along.x) / length
         let count = 24
-        let step: Float = 10
         let near = max(3, distance)
         var brighter = 0, darker = 0
         for i in 0..<count {
@@ -548,18 +673,18 @@ struct PageBend: Equatable {
             let size = abs(value)
             return size <= Limits.flat ? 0 : size >= 2 * Limits.flat ? value : value * (size / Limits.flat - 1)
         }
-        // Each corner moves with both of its sides.
-        let topLeft = SIMD2(-offset(3, 1), offset(0, 0)), topRight = SIMD2(offset(1, 0), offset(0, 1))
-        let bottomRight = SIMD2(offset(1, 1), -offset(2, 0)), bottomLeft = SIMD2(-offset(3, 0), -offset(2, 1))
-        func mix(_ a: Float, _ b: Float, _ share: Float) -> Float { a + (b - a) * share }
-        let top = SIMD2(mix(topLeft.x, topRight.x, u), offset(0, u))
-        let bottom = SIMD2(mix(bottomLeft.x, bottomRight.x, u), -offset(2, 1 - u))
-        let left = SIMD2(-offset(3, 1 - v), mix(topLeft.y, bottomLeft.y, v))
-        let right = SIMD2(offset(1, v), mix(topRight.y, bottomRight.y, v))
-        let across = top * (1 - v) + bottom * v
-        let down = left * (1 - u) + right * u
-        let corners = (topLeft * (1 - u) + topRight * u) * (1 - v) + (bottomLeft * (1 - u) + bottomRight * u) * v
-        return across + down - corners
+        // A side only bends what is near it, so the rest of the picture stays as it
+        // is. The further the edge has moved, the further in that reaches.
+        func pull(_ side: Int, _ position: Float, _ distance: Float) -> Float {
+            let value = offset(side, position)
+            let depth = max(Limits.shallowest, abs(value) * Limits.depth)
+            let share = max(0, 1 - distance / depth)
+            return value * share * share * drawnShare
+        }
+        return SIMD2(
+            pull(1, v, (1 - u) * width) - pull(3, 1 - v, u * width),
+            pull(0, u, v * height) - pull(2, 1 - u, (1 - v) * height)
+        )
     }
 }
 

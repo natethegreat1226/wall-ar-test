@@ -890,8 +890,8 @@ final class PictureSession: ObservableObject {
             log(look.bend.folds.isEmpty ? "corner lies flat again"
                 : "folded corner: " + look.bend.folds.map { corners[$0.corner] }.joined(separator: ", "))
         }
-        if look.bend.isLifted != old.bend.isLifted {
-            log(look.bend.isLifted ? "edge lifted" : "edge lies flat again")
+        if look.bend.isBent != old.bend.isBent {
+            log(look.bend.isBent ? "edge lifted" : "edge lies flat again")
         }
     }
 

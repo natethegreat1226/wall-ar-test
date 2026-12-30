@@ -35,6 +35,16 @@ struct Page {
         return result
     }
 
+    /// The same sheet, turned by half if that brings its top closer to the given
+    /// direction. Its outline looks the same both ways, so the smaller turn counts.
+    func upright(like direction: Vector) -> Page {
+        guard dot(pose.up, direction) < 0 else { return self }
+        var result = self
+        result.pose.up = -pose.up
+        result.pose.right = -pose.right
+        return result
+    }
+
     /// "Letter", "A4" and so on, if the size is close enough to one.
     var standardSize: StandardSize? {
         StandardSize.all.first { $0.matches(width: width, height: height) }

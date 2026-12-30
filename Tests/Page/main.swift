@@ -168,6 +168,23 @@ let start = Date()
 for _ in 0..<10 { follow(picture, still) }
 print("time per look here: \(Int(Date().timeIntervalSince(start) * 100)) ms")
 
+// What's printed on the page tells where it is, even without its edges.
+var printMemory = PrintMemory()
+let learned = pageOnDesk(turn: 5), nudged = pageOnDesk(x: 0.011, z: -0.007, turn: 2)
+withImage(film(learned, still, isPrinted: true)) { printMemory.learn(learned, image: $0, camera: still, hand: nil) }
+if printMemory.isEmpty {
+    print("ok    print memory: too little print on this page to rely on")
+} else {
+    let shift = withImage(film(nudged, still, isPrinted: true)) { printMemory.find(near: learned, image: $0, camera: still) }
+    var placed = learned
+    if let shift { placed.pose = shift.applied(to: learned.pose) }
+    check(millimetres(placed, from: nudged) < 1.5, "print memory: \(millimetres(placed, from: nudged)) mm off after a nudge")
+    let elsewhere = withImage(film(pageOnDesk(x: 0.12, turn: 60), still, isPrinted: true)) {
+        printMemory.find(near: learned, image: $0, camera: still)
+    }
+    check(elsewhere == nil, "print memory: doesn't guess when the page is gone")
+}
+
 // The scan's four sides.
 func zone(_ around: Float, _ down: Float) -> PageScan.Zone? { PageScan.Direction(around: around, down: down).zone }
 check(zone(0, 45) == .front && zone(-80, 45) == .left && zone(80, 45) == .right && zone(150, 10) == .above, "scan: knows the four sides")

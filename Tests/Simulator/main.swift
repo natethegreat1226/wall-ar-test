@@ -2,7 +2,7 @@
 // far the picture is from the paper. A session has its own paper, table, light,
 // hand, phone and push. The same number always gives the same session.
 // Run from the repository folder, for sessions 0 to 19:
-//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageOutlineShape,PageBend,Steadier,PageSearch,PageFitter,PageScan,WallTracker,PageTracker}.swift Tests/Simulator/{Session,Film,main}.swift -o /tmp/simulator && /tmp/simulator 0 20
+//   swiftc -O App/{PictureGeometry,CameraView,Page,EdgeFinder,PageSolver,PageOutlineShape,PageBend,PrintMemory,Steadier,PageSearch,PageFitter,PageScan,WallTracker,PageTracker}.swift Tests/Simulator/{Session,Film,main}.swift -o /tmp/simulator && /tmp/simulator 0 20
 // Add --looks to see every single look, and --minutes to draw for two minutes
 // instead of eight seconds. Small errors that add up only show then.
 // --hard plays in dim light with other sheets on the table, longer pushes,
