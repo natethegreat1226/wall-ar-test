@@ -18,6 +18,10 @@ final class PictureSession: ObservableObject {
         case paper = "Paper"
     }
 
+    enum MaskLayers: String, CaseIterable {
+        case both = "Both", apple = "Apple only", ours = "Ours only"
+    }
+
     struct FinishedRecording {
         var kind: VideoRecorder.Kind
         var file: URL
@@ -51,6 +55,7 @@ final class PictureSession: ObservableObject {
     @Published var opacity: Float = 0.7
     @Published var filter = PictureFilter()
     @Published var masksHand = true
+    @Published var maskLayers = MaskLayers.both
     @Published var zoom = ViewZoom()
     @Published var usesWideLens = false
     static let hasWideLens = ProcessInfo.processInfo.arguments.contains("lens")

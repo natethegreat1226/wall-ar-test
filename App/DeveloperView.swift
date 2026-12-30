@@ -120,15 +120,25 @@ struct DeveloperView: View {
     /// Measures how far the picture wanders. It doesn't look for the page.
     private var driftTest: some View {
         HStack {
-            Text("Drift test")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(.secondary)
             if session.isSpotMarked {
                 Button("Check") { session.checkDrift() }
                 Button("Realign") { session.realign() }
+            } else {
+                Text("Drift test")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.secondary)
             }
             Button(session.isSpotMarked ? "New spot" : "Mark spot") { session.markSpot() }
                 .disabled(!session.isPlaced)
+            // Shows what each mask does by itself.
+            Menu {
+                Picker("Masks", selection: $session.maskLayers) {
+                    ForEach(PictureSession.MaskLayers.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            } label: {
+                Label(session.maskLayers == .both ? "Masks" : session.maskLayers.rawValue, systemImage: "hand.raised")
+            }
+            .disabled(!session.masksHand)
         }
     }
 

@@ -76,6 +76,19 @@ final class PictureSession: ObservableObject {
     @Published var masksHand = true {
         didSet { if masksHand != oldValue { changeHandMask() } }
     }
+    /// Which masks are used, to compare them. Only the developer view changes it.
+    @Published var maskLayers = MaskLayers.both {
+        didSet {
+            guard maskLayers != oldValue else { return }
+            penLook = nil
+            updateAppleMask()
+            updateHandMask()
+            log("masks: \(maskLayers.rawValue.lowercased())")
+        }
+    }
+    enum MaskLayers: String, CaseIterable {
+        case both = "Both", apple = "Apple only", ours = "Ours only"
+    }
     /// Draws square fields over the photo, to copy it field by field.
     @Published var showsGrid = false {
         didSet { if showsGrid != oldValue { preparePicture() } }
@@ -277,7 +290,7 @@ final class PictureSession: ObservableObject {
 
     /// Without depth, because the picture is always behind the hand.
     private func updateAppleMask() {
-        if masksHand, penLook?.correctedHand == nil {
+        if masksHand, maskLayers == .apple || maskLayers == .both && penLook?.correctedHand == nil {
             arView.renderOptions.remove(.disablePersonOcclusion)
         } else {
             arView.renderOptions.insert(.disablePersonOcclusion)
@@ -705,7 +718,8 @@ final class PictureSession: ObservableObject {
 
     /// Looks for the pen in every camera picture, so the mask keeps up with it.
     private func startPenLook(_ frame: ARFrame) {
-        guard masksHand, isPlaced, !penWorkerIsBusy,
+        // With Apple's mask alone ours doesn't run at all, to compare the speed too.
+        guard masksHand, maskLayers != .apple, isPlaced, !penWorkerIsBusy,
               // A hot phone gets a rest.
               // Without a hand there's no pen, so a few looks are enough.
               frame.timestamp > lastPenFrame + (penLook?.people.contains(true) == false ? 0.09 : isHot ? 0.06 : 0),
@@ -727,7 +741,7 @@ final class PictureSession: ObservableObject {
         penWorkerIsBusy = true
         Task {
             let output = await penWorker.look(input)
-            if number == sceneNumber, masksHand {
+            if number == sceneNumber, masksHand, maskLayers != .apple {
                 let wasCorrected = penLook?.correctedHand != nil
                 penLook = output
                 if wasCorrected != (output?.correctedHand != nil) {
@@ -920,7 +934,7 @@ final class PictureSession: ObservableObject {
             // On a surface, the pen's place is measured from the picture itself.
             let place = mode == .paper ? layout : PictureLayout()
             var mask: MaskPicture?
-            if masksHand, let penLook {
+            if masksHand, maskLayers != .apple, let penLook {
                 if let hand = penLook.correctedHand {
                     let covered = zip(hand, penLook.penSquares).map { $0 || $1 }
                     mask = MaskPicture(
@@ -1477,7 +1491,7 @@ final class PictureSession: ObservableObject {
             "\(mode.rawValue.lowercased()) mode",
             "\(picture.name) as \(filter.style.rawValue.lowercased())\(showsGrid && hasPhoto ? " with grid" : "")",
             "\(centimetres(size.width)) x \(centimetres(size.height)) cm",
-            "hand mask \(masksHand ? "on" : "off"), changed \(board.picture.maskChanges) times"
+            "hand mask \(masksHand ? maskLayers.rawValue.lowercased() : "off"), changed \(board.picture.maskChanges) times"
                 + (penLook.map { String(format: ", %.0f ms", $0.milliseconds) } ?? ""),
         ]
         if let page = look.page {
