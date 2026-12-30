@@ -30,6 +30,7 @@ struct PrintMemory {
         static let match: Float = 0.5
         static let paleMatch: Float = 0.35
         static let farBetter: Float = 2.2
+        static let clearlyBetter: Float = 1.7
         static let betterThanElsewhere: Float = 1.3
         static let betterThanHere: Float = 1.35
     }
@@ -245,7 +246,7 @@ struct PrintMemory {
         // In dim light the lines are paler than they were, but no other place comes close.
         // A ring looks the same however it's turned, so other turns count as well.
         let turned = closer(rough.lazy.filter { abs($0.turn - best.turn) > 2.5 * step }.prefix(80))?.score ?? 0
-        let isOnlyPlace = best.score > max(elsewhere, turned) * Limits.farBetter && abs(best.turn) < Limits.turns - step / 2
+        let isOnlyPlace = best.score > max(elsewhere, turned) * Limits.clearlyBetter && abs(best.turn) < Limits.turns - step / 2
 
         // Then closely around it, and once more around the best of those.
         best.score = 0

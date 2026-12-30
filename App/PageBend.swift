@@ -104,6 +104,9 @@ struct PageBend: Equatable {
         drawnShare = isBent ? min(1, drawnShare + 0.2) : max(0, drawnShare - 0.2)
     }
 
+    /// A corner looks folded, whether or not there's enough proof to crop it.
+    private(set) var showsCrease = false
+
     /// Part of the outline has left its place, but the rest shows where the page is.
     private(set) var isLifted = false
     /// How the page itself has moved since the last look, going by the part of
@@ -410,6 +413,7 @@ struct PageBend: Equatable {
         _ page: Page, _ sides: [EdgeFinder.Side], _ lengths: [Float], _ image: GrayImage, _ camera: CameraView,
         _ print: PrintMemory?
     ) {
+        showsCrease = false
         for corner in 0..<4 {
             let next = sides[corner], previous = sides[(corner + 3) % 4]
             // How far from the corner each side begins to show.
@@ -470,7 +474,7 @@ struct PageBend: Equatable {
     /// Tries folds that end near where the two sides stop, first roughly, then
     /// closely around the best ones. A fold shows a line between the two ends, and
     /// the two edges of the corner lying on the paper.
-    private func bestFold(
+    private mutating func bestFold(
         _ page: Page, _ corner: Int, _ next: Float, _ previous: Float, _ image: GrayImage, _ camera: CameraView,
         _ print: PrintMemory?
     ) -> Fold? {
@@ -509,6 +513,7 @@ struct PageBend: Equatable {
         var back = SIMD2(along.y, -along.x)
         if ((shape[2] - shape[1]) * back).sum() > 0 { back = -back }
         let plainness = crease(page, shape[1], shape[3], image, camera, distance: 0.0012).share
+        if plainness > Limits.plainFold { showsCrease = true }
         guard isOnTable || plainness > Limits.plainFold else { return nil }
         func findTip(_ step: Float) -> (tip: SIMD2<Float>, flap: Float, weaker: Float) {
             var best = (tip: SIMD2<Float>.zero, flap: Float(0), weaker: Float(0))
