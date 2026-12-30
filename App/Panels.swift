@@ -153,6 +153,7 @@ struct AdjustPanel: View {
 /// Where the picture is: on a surface or on paper, its size and its place.
 struct PositionPanel: View {
     @ObservedObject var session: PictureSession
+    let showGuide: () -> Void
     @State private var isAskingToReplace = false
 
     var body: some View {
@@ -179,6 +180,8 @@ struct PositionPanel: View {
                     session.fitToPage()
                 }
                 Button("Start over", role: .destructive) { session.startOver() }
+                Button("How it works", systemImage: "questionmark") { showGuide() }
+                    .labelStyle(.iconOnly)
             }
             .buttonStyle(.bordered)
             .font(.subheadline)

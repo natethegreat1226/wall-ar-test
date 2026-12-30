@@ -168,7 +168,10 @@ struct ScreensApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(openPanel: panel)
+            ContentView(
+                openPanel: panel,
+                showsGuide: ProcessInfo.processInfo.arguments.contains("guide")
+            )
         }
     }
 }

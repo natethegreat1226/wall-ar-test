@@ -105,6 +105,10 @@ wanders, and doesn't look for the page.
 
 ## Developer view
 
+The version for the App Store has no Developer tab. It is built with
+`SWIFT_ACTIVE_COMPILATION_CONDITIONS=STORE`. The first icon, a sheet of paper,
+is kept in `Design/icon-paper.png`.
+
 **Developer** shows ARKit's points in the camera view, and either live
 numbers or a 3D map of the room (drag to turn it) with a graph. In paper mode the page's edges
 get dots: green matches, pink is hidden, grey is outside the picture. Red shows

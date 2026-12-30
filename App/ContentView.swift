@@ -8,15 +8,24 @@ struct ContentView: View {
         case adjust, position, developer
     }
 
+    /// The version for the App Store is built with STORE and has no Developer tab.
+    #if STORE
+    static let hasDeveloperTab = false
+    #else
+    static let hasDeveloperTab = true
+    #endif
+
     @StateObject private var session = PictureSession()
     @State private var chosenPhoto: PhotosPickerItem?
     @State private var isChoosingPhoto = false
     @State private var openPanel: Panel?
+    @State private var showsGuide: Bool
     @Environment(\.scenePhase) private var scenePhase
 
     /// The screen tests open a panel right away.
-    init(openPanel: Panel? = nil) {
+    init(openPanel: Panel? = nil, showsGuide: Bool = FirstStartGuide.isWanted) {
         _openPanel = State(initialValue: openPanel)
+        _showsGuide = State(initialValue: showsGuide)
     }
 
     var body: some View {
@@ -42,10 +51,23 @@ struct ContentView: View {
                 .frame(maxHeight: .infinity)
                 controls
             }
+            .accessibilityHidden(showsGuide)
+
+            if showsGuide {
+                FirstStartGuide { mode in
+                    FirstStartGuide.markAsSeen()
+                    showsGuide = false
+                    session.start()
+                    session.mode = mode
+                }
+            }
         }
         .preferredColorScheme(.dark)
         .statusBarHidden()
-        .onAppear { session.start() }
+        .onAppear {
+            // The guide comes before the question about the camera.
+            if !showsGuide { session.start() }
+        }
         .photosPicker(isPresented: $isChoosingPhoto, selection: $chosenPhoto, matching: .images)
         .onChange(of: chosenPhoto) { _, photo in
             Task { await load(photo) }
@@ -191,7 +213,7 @@ struct ContentView: View {
 
             switch openPanel {
             case .adjust: AdjustPanel(session: session)
-            case .position: PositionPanel(session: session)
+            case .position: PositionPanel(session: session) { showsGuide = true }
             case .developer: DeveloperView(session: session)
             case nil where session.isScanning:
                 ScanGuide(model: session.scanModel) { session.skipScan() }
@@ -298,7 +320,9 @@ struct ContentView: View {
             .disabled(!session.hasPhoto) // Without a photo, the test grid shows already.
             panelTab("Adjust", symbol: "slider.horizontal.3", opens: .adjust)
             panelTab("Position", symbol: "move.3d", opens: .position)
-            panelTab("Developer", symbol: "wrench.and.screwdriver", opens: .developer)
+            if Self.hasDeveloperTab {
+                panelTab("Developer", symbol: "wrench.and.screwdriver", opens: .developer)
+            }
         }
     }
 
@@ -371,7 +395,7 @@ private extension Int {
 }
 
 /// The one large button.
-private struct MainButtonStyle: ButtonStyle {
+struct MainButtonStyle: ButtonStyle {
     let isBright: Bool
     let height: CGFloat
     @Environment(\.isEnabled) private var isEnabled
