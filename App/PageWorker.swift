@@ -48,6 +48,9 @@ actor PageWorker {
         /// How many details of the wall are known, and how many agree right now.
         var wallDetails = 0
         var wallMatches = 0
+        /// How fast the page moves in a second, and when it was seen at its place.
+        var speed = Shift()
+        var time: TimeInterval?
         var milliseconds: Double = 0
     }
 
@@ -126,6 +129,10 @@ actor PageWorker {
         output.mismatch = tracker.mismatch
         if tracker.page != nil {
             output.shift = tracker.lastShift
+        }
+        if case .follow = input.job {
+            output.speed = tracker.currentSpeed
+            output.time = input.time
         }
         output.isMeasured = tracker.isMeasured
         output.viewCount = tracker.scan.viewCount

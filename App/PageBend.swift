@@ -716,3 +716,49 @@ extension Page {
     /// A place in the room, from its distance to the page's middle.
     func point(_ spot: SIMD2<Float>) -> Vector { pose.center + pose.right * spot.x + pose.up * spot.y }
 }
+
+/// Tells a lifted edge from one that only looks like it. Someone has to hold up
+/// paper, and nobody holds it perfectly still. If there's no hand, or nothing
+/// changes, the page is measured as a flat one for a moment, which also puts
+/// right what made the edge look lifted.
+struct LiftWatch: Equatable {
+    private enum Limits {
+        static let timeAlone = 1.0
+        static let timeUnchanged = 3.0
+        /// Typical movement of the outline, in metres.
+        static let unchanged: Float = 0.0015
+        static let timeToMeasure = 1.5
+    }
+
+    private var start: (offsets: [Float], time: Double)?
+    private var aloneSince: Double?
+    private var measuringUntil = -Double.infinity
+
+    static func == (a: LiftWatch, b: LiftWatch) -> Bool {
+        a.start?.time == b.start?.time && a.aloneSince == b.aloneSince && a.measuringUntil == b.measuringUntil
+    }
+
+    func isMeasuring(at time: Double) -> Bool { time < measuringUntil }
+
+    mutating func liesFlat() {
+        start = nil
+        aloneSince = nil
+    }
+
+    /// `isAlone` when hands are looked for, and there is none on the page.
+    mutating func isDoubtful(_ offsets: [[Float]], time: Double, isAlone: Bool) -> Bool {
+        let now: [Float] = Array(offsets.joined())
+        let first = start ?? (now, time)
+        var squares: Float = 0
+        for (new, old) in zip(now, first.offsets) { squares += (new - old) * (new - old) }
+        let change = (squares / Float(max(1, now.count))).squareRoot()
+        start = change < Limits.unchanged ? first : (now, time)
+        aloneSince = isAlone ? aloneSince ?? time : nil
+        guard time - (start?.time ?? time) >= Limits.timeUnchanged || time - (aloneSince ?? time) >= Limits.timeAlone else {
+            return false
+        }
+        liesFlat()
+        measuringUntil = time + Limits.timeToMeasure
+        return true
+    }
+}

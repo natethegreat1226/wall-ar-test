@@ -4,7 +4,7 @@ import AVFoundation
 /// picture that the app shows on top.
 actor VideoRecorder {
     enum Kind {
-        /// One picture a second, played 30 times as fast.
+        /// Three pictures a second, played 10 times as fast.
         case timeLapse
         /// A short clip at normal speed, to study a problem later.
         case testClip
@@ -12,7 +12,7 @@ actor VideoRecorder {
         /// Seconds between two pictures.
         var interval: TimeInterval {
             switch self {
-            case .timeLapse: return 1
+            case .timeLapse: return 1 / 3
             case .testClip: return 1 / 16
             }
         }

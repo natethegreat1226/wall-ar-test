@@ -881,7 +881,9 @@ final class PictureSession: ObservableObject {
     private func glidePicture(_ frame: ARFrame) {
         guard mode == .paper, board.isPlaced, let page = look.page else { return }
         let reach = (page.width * page.width + page.height * page.height).squareRoot() / 2
-        board.transform = simd_float4x4(glide.next(towards: page.pose, reach: reach, time: frame.timestamp))
+        board.transform = simd_float4x4(glide.next(
+            towards: page.pose, reach: reach, time: frame.timestamp, speed: look.speed, seen: look.time
+        ))
     }
 
     private func showHands() {
@@ -1097,7 +1099,7 @@ final class PictureSession: ObservableObject {
 
         switch kind {
         case .timeLapse:
-            show(notice: "Recording a time-lapse. 1 minute of drawing becomes 2 seconds.")
+            show(notice: "Recording a time-lapse. 1 minute of drawing becomes 6 seconds.")
             log("time-lapse started")
         case .testClip:
             roomNotes = RoomNotes()

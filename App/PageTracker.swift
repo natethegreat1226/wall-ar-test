@@ -70,6 +70,7 @@ struct PageTracker {
     /// Where the paper is folded or lifted. The page stays a flat rectangle.
     private(set) var bend = PageBend()
     private var lastHeld = -Double.infinity
+    private var liftWatch = LiftWatch()
     private var lastLongerLook = -Double.infinity
     private var longerSheetSeen: Page?
     /// The plane that was measured. The paper can lie a little askew to it.
@@ -105,6 +106,8 @@ struct PageTracker {
     /// When the page was last seen clearly.
     private var lastSeen = -Double.infinity
     private var lastSearch = -Double.infinity
+    /// Since when the edges clearly disagree with the marks.
+    private var againstMarksSince: Double?
     /// Since when the edges haven't come to rest.
     private var restlessSince: Double?
     /// Searches since the page was last seen.
@@ -153,6 +156,9 @@ struct PageTracker {
         /// How much of a correction the edges may make then, in one look.
         static let edgesNextToMarks: Float = 0.2
         static let edgesNextToHand: Float = 0.004
+        /// With this much between them for this many seconds, the marks are wrong.
+        static let againstMarks: Float = 0.003
+        static let timeAgainstMarks = 1.0
         /// Clear and faint edges are the same ones if they're this close.
         static let sameEdges: Float = 0.003
         /// Clear edges win if they're this much closer to the rough page than faint ones.
@@ -180,6 +186,12 @@ struct PageTracker {
         static let push: Float = 0.007
         /// Seconds without a push until the page counts as lying still again.
         static let pushEnds = 0.3
+        /// While it's being pushed, the page goes along with steps from this size,
+        /// and is still moving at this many metres a second.
+        static let stepOfPush: Float = 0.001
+        static let slowestPush: Float = 0.03
+        /// Seconds after a push in which a smaller one is enough to follow at once.
+        static let pushAgain = 2.0
         static let nudge: Float = 0.05
         static let printInterval = 0.2
         /// Some print hardly tells how the page is turned, so clear edges may differ.
@@ -485,6 +497,9 @@ struct PageTracker {
         return true
     }
 
+    /// How fast the page moves right now, per second. Zero while it lies still.
+    var currentSpeed: Shift { lastSeen < movingUntil && status == .following ? speed : Shift() }
+
     /// Goes along with a paper that is being pushed, and notes how fast it is.
     private mutating func push(to new: Page, time: Double) {
         let passed = time - lastSeen
@@ -572,7 +587,7 @@ struct PageTracker {
     mutating func follow(image: GrayImage, camera: CameraView, time: Double, isTouched: Bool = false, hand: [Bool]? = nil) {
         defer { learnPrint(image: image, camera: camera, time: time, hand: hand) }
         if returnHome(image: image, camera: camera, time: time) { return }
-        if followBend(image: image, camera: camera, time: time, hand: hand) { return }
+        if followBend(image: image, camera: camera, time: time, hand: hand, isTouched: isTouched) { return }
         let isHeldByMarks = followMarks(image: image, camera: camera, time: time)
         guard let page else { return }
 
@@ -691,12 +706,12 @@ struct PageTracker {
     /// Follows a corner or an edge that is folded or lifted. While one is lifted,
     /// only the part of the outline that lies still may move the page: the print
     /// on the paper and the other edges go along with the hand. Returns true then.
-    private mutating func followBend(image: GrayImage, camera: CameraView, time: Double, hand: [Bool]?) -> Bool {
+    private mutating func followBend(image: GrayImage, camera: CameraView, time: Double, hand: [Bool]?, isTouched: Bool) -> Bool {
         guard let page, isMeasured || hasStandardSize, !finder.isSensitive,
-              contrast ?? 0 > Limits.contrastForFold, time >= movingUntil
+              contrast ?? 0 > Limits.contrastForFold, time >= movingUntil, !liftWatch.isMeasuring(at: time)
         else {
             // A fold goes along with a paper that's being pushed.
-            bend.reset(keepsFolds: time < movingUntil)
+            bend.reset(keepsFolds: time < movingUntil || liftWatch.isMeasuring(at: time))
             return false
         }
         let wasLifted = bend.isLifted
@@ -705,6 +720,12 @@ struct PageTracker {
         if bend.isHeld || !wasLifted { lastHeld = time }
         guard bend.isLifted, time - lastHeld < Limits.timeWithoutHold else {
             if bend.isLifted { bend.reset() }
+            liftWatch.liesFlat()
+            return false
+        }
+        // The page isn't measured during a lift, so a false one must not last.
+        if liftWatch.isDoubtful(bend.offsets, time: time, isAlone: hand != nil && !isTouched) {
+            bend.reset(keepsFolds: true)
             return false
         }
         status = .following
@@ -763,9 +784,15 @@ struct PageTracker {
         mismatch = solution.mismatch
         lastShift = solution.page.largestCornerDistance(to: page)
         if lastShift < Limits.smallShift / 2 { outline.learn(sides, of: solution.page, camera: camera) }
+        // A hand can bend an edge for a moment. If the edges insist, the marks were
+        // put down in the wrong place, for example while ARKit had lost the room.
+        let isAgainstMarks = lastShift >= Limits.againstMarks
+            && view.sides.filter(\.isClear).count == view.sides.filter(\.isGood).count
+        againstMarksSince = isAgainstMarks ? againstMarksSince ?? time : nil
+        let edgesInsist = time - (againstMarksSince ?? time) > Limits.timeAgainstMarks
         correct(
             page, towards: solution.page,
-            share: isTouched ? Limits.edgesNextToHand : Limits.edgesNextToMarks,
+            share: isTouched && !edgesInsist ? Limits.edgesNextToHand : Limits.edgesNextToMarks,
             // What the marks can't see, only the edges know.
             shareOfTurn: marks?.seesTurn == true ? nil : 1
         )
@@ -835,9 +862,21 @@ struct PageTracker {
     /// Keeps up with a paper that somebody is pushing right now. Returns false
     /// if the page lies still.
     private mutating func followPush(to new: Page, isCertain: Bool, time: Double) -> Bool {
-        guard isCertain, lastShift >= Limits.smallShift else { return false }
+        guard isCertain else { return false }
 
-        if time < movingUntil {
+        // Once it moves, every step counts, or the picture would go in jerks.
+        if time < movingUntil, let page, lastShift >= Limits.stepOfPush {
+            let step = Shift(from: page.pose, to: new.pose)
+            if step.size > Limits.slowestPush * Float(time - lastSeen) {
+                push(to: new, time: time)
+                return true
+            }
+            // It's coming to rest. The rest is a correction like any other.
+            speed = Shift()
+            if lastShift < Limits.smallShift { return false }
+        }
+        // Somebody who has just pushed it often does it again.
+        if time < movingUntil + Limits.pushAgain, lastShift >= Limits.smallShift, sides.allSatisfy(\.isClear) {
             push(to: new, time: time)
             return true
         }

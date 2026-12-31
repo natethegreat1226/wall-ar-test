@@ -40,12 +40,15 @@ struct DeveloperView: View {
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .foregroundStyle(.orange)
                 Spacer()
+                // Up here it's always there, also while a recording waits to be shared.
+                maskMenu
+                    .fixedSize()
                 Picker("Show", selection: $showsMap) {
                     Text("Numbers").tag(false)
-                    Text("Map, graph").tag(true)
+                    Text("Map").tag(true)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 190)
+                .frame(width: 130)
             }
             Group {
                 if showsMap {
@@ -130,15 +133,27 @@ struct DeveloperView: View {
             }
             Button(session.isSpotMarked ? "New spot" : "Mark spot") { session.markSpot() }
                 .disabled(!session.isPlaced)
-            // Shows what each mask does by itself.
-            Menu {
-                Picker("Masks", selection: $session.maskLayers) {
-                    ForEach(PictureSession.MaskLayers.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+    }
+
+    /// Shows what each mask does by itself. With the hand mask off, choosing one
+    /// turns it on again.
+    private var maskMenu: some View {
+        Menu {
+            Picker("Masks", selection: Binding<PictureSession.MaskLayers?>(
+                get: { session.masksHand ? session.maskLayers : nil },
+                set: { layers in
+                    guard let layers else { return }
+                    session.maskLayers = layers
+                    session.masksHand = true
                 }
-            } label: {
-                Label(session.maskLayers == .both ? "Masks" : session.maskLayers.rawValue, systemImage: "hand.raised")
+            )) {
+                ForEach(PictureSession.MaskLayers.allCases, id: \.self) {
+                    Text($0.rawValue).tag(Optional($0))
+                }
             }
-            .disabled(!session.masksHand)
+        } label: {
+            Label(session.masksHand ? session.maskLayers.rawValue : "Mask off", systemImage: "hand.raised")
         }
     }
 

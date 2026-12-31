@@ -455,6 +455,40 @@ check(zip(glided(from: 0.006, frames: 20), glided(from: 0.006, frames: 20).dropF
 let shares = stride(from: Float(0.0005), to: 0.012, by: 0.0005).map { glided(from: $0, frames: 1)[0] }
 check(zip(shares, shares.dropFirst()).allSatisfy { $1 >= $0 && $1 - $0 < 0.1 }, "glide: no hard limit between slow and fast")
 
+// Somebody pushes the page to and fro. It's seen 30 times a second, each time 0.05 s
+// late and 0.3 mm off. Returns how far off the picture is typically and at most.
+func lag(amplitude: Float, turnsPerSecond: Double, knowsSpeed: Bool, stopsAt end: Double = .infinity) -> (typical: Float, most: Float, after: Float) {
+    var glide = Glide()
+    func place(_ time: Double) -> Float { amplitude * Float(sin(min(time, end) * turnsPerSecond * 2 * .pi)) }
+    var wrong: [Float] = [], after: [Float] = []
+    for frame in 0..<240 {
+        let time = Double(frame) / 60
+        let look = ((time - 0.05) * 30).rounded(.down)
+        let noise: Float = Int(look) % 2 == 0 ? 0.0003 : -0.0003
+        let seen = look / 30
+        var page = flatPose
+        page.center.x = place(seen) + noise
+        let speed = Shift(right: (place(seen) + 2 * noise - place(seen - 1 / 30)) * 30)
+        let shown = glide.next(
+            towards: page, reach: 0.18, time: time, speed: knowsSpeed ? speed : Shift(), seen: seen
+        )
+        let off = abs(shown.center.x - place(time))
+        if time > 0.2 { wrong.append(off) }
+        if time > end + 0.2 { after.append(off) }
+    }
+    return (wrong.sorted()[wrong.count / 2], wrong.max()!, after.max() ?? 0)
+}
+for (amplitude, turns) in [(Float(0.03), 1.2), (0.05, 0.7), (0.015, 2)] {
+    let old = lag(amplitude: amplitude, turnsPerSecond: turns, knowsSpeed: false)
+    let new = lag(amplitude: amplitude, turnsPerSecond: turns, knowsSpeed: true)
+    print("  pushed \(amplitude * 100) cm to and fro: typical \(old.typical * 1000) -> \(new.typical * 1000) mm, at most \(old.most * 1000) -> \(new.most * 1000) mm")
+    check(new.typical < old.typical * 0.5 && new.most < old.most * 0.8, "glide: the speed takes most of the lag away")
+}
+let stopped = lag(amplitude: 0.03, turnsPerSecond: 1.2, knowsSpeed: true, stopsAt: 1.6)
+check(stopped.after < 0.001, "glide: the picture is at rest soon after the page")
+let resting = lag(amplitude: 0, turnsPerSecond: 1, knowsSpeed: true)
+check(resting.most < 0.0004, "glide: a page at rest isn't moved by small errors")
+
 // On paper, the page's edges cut the picture. The page is 0.2 x 0.3, the picture fits it.
 func shapeArea(_ shape: [SIMD2<Float>]) -> Float {
     shape.indices.reduce(0) { sum, i in
@@ -480,6 +514,18 @@ check(cut(PictureLayout(right: 0.5)).isEmpty, "crop: nothing shows beside the pa
 var draggedAway = PictureLayout(right: 0.5, up: -0.9)
 draggedAway.keepOnPage(width: 0.2, height: 0.3)
 check(draggedAway.right == 0.1 && draggedAway.up == -0.15 && !cut(draggedAway).isEmpty, "crop: a picture can't be dragged off the page")
+
+// An edge that seems lifted without a hand, or that never moves, is measured again.
+func looksUntilDoubt(isAlone: Bool, moves: Float) -> Int? {
+    var watch = LiftWatch()
+    return (0..<150).first { look in
+        let height = 0.02 + moves * sin(Float(look) * 0.3)
+        return watch.isDoubtful([[Float]](repeating: [Float](repeating: height, count: 40), count: 4), time: Double(look) / 15, isAlone: isAlone)
+    }
+}
+check(looksUntilDoubt(isAlone: false, moves: 0.01) == nil, "lift: an edge moved by a hand stays lifted")
+check((14...16).contains(looksUntilDoubt(isAlone: true, moves: 0.01) ?? 0), "lift: without a hand it's doubted after a second")
+check((44...46).contains(looksUntilDoubt(isAlone: false, moves: 0.0005) ?? 0), "lift: one that never moves is doubted after 3 seconds")
 
 // A folded corner is cut out of the picture, and a lifted edge bends it.
 func shownArea(_ shape: PictureShape) -> Float {
