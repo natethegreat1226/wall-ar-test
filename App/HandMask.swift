@@ -61,13 +61,13 @@ struct HandMask {
 
     private enum Limits {
         /// Paper in a shadow stays brighter than this share of bare paper.
-        static let shadow: Float = 0.5
+        static let shadow: Float = 0.4
         /// A colour closer to paper than this is paper.
         static let paperColor: Float = 0.075
         /// A colour further from the remembered one than this is something else.
         static let otherColor: Float = 0.085
         /// Something darker than this share of what was there is something else.
-        static let otherBrightness: Float = 0.5
+        static let otherBrightness: Float = 0.4
         static let learningSpeed: Float = 0.08
         /// The page isn't judged by its own light when more than this is covered.
         static let mostCovered: Float = 0.5

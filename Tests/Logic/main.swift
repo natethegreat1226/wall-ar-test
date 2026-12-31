@@ -412,6 +412,10 @@ for i in 0..<5 { colorLook(0.7 + Double(i) / 30) { x, y in scene(x, y, pen: penB
 check(isMasked(18, 18.8) && isMasked(13, 14), "whole hand: the hand is hidden")
 check(isMasked(10.5, 17.3) && isMasked(17, 14.3), "whole hand: the pen too")
 check(!isMasked(6, 18) && !isMasked(6, 8), "whole hand: a line and bare paper aren't")
+// Two hands close to the paper keep nearly all light away from the space between them.
+for i in 0..<5 { colorLook(0.85 + Double(i) / 30) { x, y in y > 24 && x < 9 ? Paint(y: 80, blue: 124, red: 131) : scene(x, y, pen: penBlue) } }
+check(!isMasked(4, 26), "whole hand: a dark shadow isn't a hand")
+check(isMasked(18, 18.8), "whole hand: the hand beside it is")
 // The hand rests on the page for a minute.
 for i in 0..<120 { colorLook(1 + Double(i) / 2) { x, y in scene(x, y, pen: nil) } }
 check(isMasked(18, 18.8) && isMasked(13, 14), "whole hand: a hand that rests for a minute stays hidden")
