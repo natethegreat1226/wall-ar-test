@@ -84,7 +84,12 @@ var followTimes: [Double] = []
 var bentLooks = 0
 var sidesSaved: Set<PageScan.Zone> = []
 
+/// LOOKS=2,1 only looks at every second picture, beginning with number 1. A busy
+/// phone skips pictures, too, and in a fast push it matters which ones.
+let looks = ProcessInfo.processInfo.environment["LOOKS"]?.split(separator: ",").compactMap { Int($0) } ?? [1, 0]
+
 for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil && picture.page != nil {
+    if index % looks[0] != looks[1] { continue }
     let view = camera(of: picture)
     let recorded = recordedPage(of: picture)
     frames.withUnsafeBytes { bytes in

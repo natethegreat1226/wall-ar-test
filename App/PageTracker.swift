@@ -209,6 +209,8 @@ struct PageTracker {
         /// A place on the table needs this many edge points, of 160.
         static let pointsToBelieve = 110
         static let pointsToSpare = 20
+        /// With this many more points than the old place, one look is enough.
+        static let pointsMorePlainly = 40
         static let pointsWhenPlainlyGone = 56
         static let pointsToBelieveNearby = 85
         /// With fewer than this, the page may not be where it was.
@@ -399,6 +401,15 @@ struct PageTracker {
             let shareNow = Float(sides.filter { !$0.isThinLine }.map(\.points.count).reduce(0, +)) / Float(max(1, sides.map(\.placesInView).reduce(0, +)))
             let placesInView = sighting.sides.map(\.placesInView).reduce(0, +)
             let share = Float(sighting.points) / Float(max(1, placesInView))
+            // A white page on a pale table never shows more than two thirds of its
+            // edge. Next to the old place, about as much as usual is enough, if
+            // it's plainly more than the old place shows.
+            if pointsMore > 0, visiblePoints < Limits.pointsWhenGone, canSeePlace, isOverlapping(page, sighting.page),
+               sighting.mismatch < Limits.mismatch, sighting.sides.allSatisfy(\.isGood),
+               sighting.sides.contains(where: \.isClear),
+               share >= max(Float(Limits.pointsToBelieveNearby), usualPoints * Limits.fewerThanUsual) / all,
+               share >= shareNow + Float(pointsMore) / all,
+               sighting.page.largestCornerDistance(to: page) > PageFitter.search / 2 { return true }
             return placesInView >= Limits.fewestPlacesInView
                 && share >= Float(Limits.pointsToBelieve) / all
                 && share >= min(Float(Limits.nearlyAllPoints) / all, shareNow + Float(pointsMore) / all)
@@ -446,7 +457,10 @@ struct PageTracker {
         } else {
             earlier = Proposal(page: found.page, firstSeen: time, count: 1)
             foundProposal = earlier
-            guard isPushed, isSure else { return false }
+            // The paper is next to its old place, where hardly any edge is left.
+            let isPlain = visiblePoints < Limits.pointsWhenGone && canSeePlace && isOverlapping(page, found.page)
+                && found.mismatch < Limits.mismatch && found.points >= visiblePoints + Limits.pointsMorePlainly
+            guard isPushed || isPlain, isSure else { return false }
         }
 
         if let wait = timeBeforeJumping(to: found.page, time: time), time - earlier.firstSeen >= wait {
