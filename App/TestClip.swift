@@ -29,6 +29,14 @@ struct TestClip: Codable {
         var area: [Float]?
         /// The pen's tip, its other end and half its width, from the middle of the area.
         var pen: [Float]?
+        /// The mask setting, such as "both" or "off". In "ours" Apple's
+        /// detection is off, and `people` is what our own mask found by colour.
+        var masks: String?
+        /// When the camera took the picture that `people` and `cover` belong to, in
+        /// the same seconds as `time`. It's usually a picture or two older.
+        var peopleTime: Double?
+        /// The squares that our own mask hides, packed like `people`.
+        var cover: Data?
     }
 
     /// Points of the room that are new, or were moved by more than a centimetre.
@@ -54,7 +62,7 @@ struct TestClip: Codable {
         var removed: Bool?
     }
 
-    var version = 5
+    var version = 6
     var device: String
     var picture: String
     /// Seconds in the report at which the clip began.

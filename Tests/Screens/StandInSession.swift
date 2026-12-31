@@ -19,7 +19,7 @@ final class PictureSession: ObservableObject {
     }
 
     enum MaskLayers: String, CaseIterable {
-        case both = "Both", apple = "Apple only", ours = "Ours only"
+        case ours = "Ours", apple = "Apple", both = "Both"
     }
 
     struct FinishedRecording {

@@ -227,6 +227,14 @@ let shade = Paint(y: 95, blue: 122, red: 133)
 let penBlue = Paint(y: 50, blue: 150, red: 118)
 /// Paints a page of 21.6 x 28.8 cm. The place is given in centimetres from its top left corner.
 func handLook(_ finder: inout PenFinder, time: Double, people: (Float, Float) -> Bool, paint: (Float, Float) -> Paint) {
+    let squares = (0..<HandMask.rows * HandMask.columns).map {
+        people((Float($0 % HandMask.columns) + 0.5) / 5, (Float($0 / HandMask.columns) + 0.5) / 5)
+    }
+    look(time: time, paint: paint) { page, image, camera in
+        finder.update(page: page, image: image, camera: camera, people: squares, time: time)
+    }
+}
+func look(time: Double, paint: (Float, Float) -> Paint, action: (Page, ColorImage, CameraView) -> Void) {
     let (width, height) = (432, 576)
     var gray = [UInt8](repeating: 0, count: width * height)
     var colors = [UInt8](repeating: 128, count: width * height / 2)
@@ -244,14 +252,11 @@ func handLook(_ finder: inout PenFinder, time: Double, people: (Float, Float) ->
                     width: 0.216, height: 0.288)
     let camera = CameraView(position: Vector(0, 0, 0.5), right: Vector(1, 0, 0), down: Vector(0, -1, 0), forward: Vector(0, 0, -1),
                             focalLength: Pixel(1000, 1000), opticalCenter: Pixel(216, 288))
-    let squares = (0..<HandMask.rows * HandMask.columns).map {
-        people((Float($0 % HandMask.columns) + 0.5) / 5, (Float($0 / HandMask.columns) + 0.5) / 5)
-    }
     gray.withUnsafeBufferPointer { grayBytes in
         colors.withUnsafeBufferPointer { colorBytes in
             let image = ColorImage(gray: GrayImage(pixels: grayBytes.baseAddress!, width: width, height: height, bytesPerRow: width),
                                    colors: colorBytes.baseAddress!, colorBytesPerRow: width)
-            finder.update(page: page, image: image, camera: camera, people: squares, time: time)
+            action(page, image, camera)
         }
     }
 }
@@ -394,6 +399,24 @@ if let corrected = wholeSheet.correctedHand {
 } else {
     check(false, "pen: it notices when Apple takes the sheet for a person")
 }
+
+// Our own mask for the whole hand, without Apple's detection.
+var colorMask = ColorMask()
+func colorLook(_ time: Double, paint: (Float, Float) -> Paint) {
+    look(time: time, paint: paint) { page, image, camera in colorMask.update(page: page, image: image, camera: camera, time: time) }
+}
+func isMasked(_ x: Float, _ y: Float) -> Bool { colorMask.cover[Int(y * 5) * HandMask.columns + Int(x * 5)] > 0.4 }
+for i in 0..<20 { colorLook(Double(i) / 30) { _, _ in bare } }
+check(!colorMask.cover.contains { $0 > 0 }, "whole hand: nothing is hidden on a bare page")
+for i in 0..<5 { colorLook(0.7 + Double(i) / 30) { x, y in scene(x, y, pen: penBlue) } }
+check(isMasked(18, 18.8) && isMasked(13, 14), "whole hand: the hand is hidden")
+check(isMasked(10.5, 17.3) && isMasked(17, 14.3), "whole hand: the pen too")
+check(!isMasked(6, 18) && !isMasked(6, 8), "whole hand: a line and bare paper aren't")
+// The hand rests on the page for a minute.
+for i in 0..<120 { colorLook(1 + Double(i) / 2) { x, y in scene(x, y, pen: nil) } }
+check(isMasked(18, 18.8) && isMasked(13, 14), "whole hand: a hand that rests for a minute stays hidden")
+for i in 0..<5 { colorLook(62 + Double(i) / 30) { _, _ in bare } }
+check(!isMasked(18, 18.8) && !isMasked(13, 14), "whole hand: the picture is back when the hand is gone")
 
 // The enlarged view.
 var viewZoom = ViewZoom()
