@@ -80,14 +80,21 @@ final class PictureSession: ObservableObject {
     @Published var maskLayers = MaskLayers.both {
         didSet {
             guard maskLayers != oldValue else { return }
-            penLook = nil
-            updateAppleMask()
-            updateHandMask()
+            if (oldValue == .ours) != (maskLayers == .ours) {
+                // Apple's detection goes on or off, which runs the camera again. The
+                // room and the anchors stay, but the hand is looked for afresh.
+                restartHandMask()
+                runCamera()
+            } else {
+                penLook = nil
+                updateAppleMask()
+                updateHandMask()
+            }
             log("masks: \(maskLayers.rawValue.lowercased())")
         }
     }
     enum MaskLayers: String, CaseIterable {
-        case both = "Both", apple = "Apple only", ours = "Ours only"
+        case ours = "Ours", apple = "Apple", both = "Both"
     }
     /// Draws square fields over the photo, to copy it field by field.
     @Published var showsGrid = false {
@@ -188,6 +195,8 @@ final class PictureSession: ObservableObject {
     /// Older iPhones can't do Apple's people detection.
     private static let canFindPeople =
         ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentation)
+    /// Whether Apple's people detection is in use.
+    private var findsPeople: Bool { Self.canFindPeople && maskLayers != .ours }
 
     // MARK: - Starting and stopping
 
@@ -271,9 +280,10 @@ final class PictureSession: ObservableObject {
         if let format = usesWideLens ? Self.wideFormat : Self.calmFormat(like: configuration.videoFormat) {
             configuration.videoFormat = format
         }
-        // It's always on, also when no mask is used: changing it later would
-        // run the session again, and on a bare wall ARKit can lose its place then.
-        if Self.canFindPeople {
+        // It's on even when no mask is used: changing it later runs the session
+        // again, and on a bare wall ARKit can lose its place then. Only the mask
+        // setting "Ours" turns it off.
+        if findsPeople {
             configuration.frameSemantics.insert(.personSegmentation)
         }
         arView.session.run(configuration, options: options)
@@ -569,7 +579,7 @@ final class PictureSession: ObservableObject {
     private func changeLayout() {
         lastLayoutChange = Date()
         // The watched part of a wall moves along with the picture.
-        maskIsOutdated = mode == .surface && masksHand && !Self.canFindPeople
+        maskIsOutdated = mode == .surface && masksHand && !findsPeople
         updatePicture()
     }
 
@@ -688,8 +698,8 @@ final class PictureSession: ObservableObject {
             camera: CameraView(frame.camera, relativeTo: origin),
             time: frame.timestamp,
             job: job,
-            findsHands: masksHand && !Self.canFindPeople,
-            people: masksHand && Self.canFindPeople ? frame.segmentationBuffer : nil
+            findsHands: masksHand && !findsPeople,
+            people: masksHand && findsPeople ? frame.segmentationBuffer : nil
         )
 
         let boardBefore = board.transform
@@ -719,11 +729,17 @@ final class PictureSession: ObservableObject {
     /// Looks for the pen in every camera picture, so the mask keeps up with it.
     private func startPenLook(_ frame: ARFrame) {
         // With Apple's mask alone ours doesn't run at all, to compare the speed too.
-        guard masksHand, maskLayers != .apple, isPlaced, !penWorkerIsBusy,
+        // A test clip still notes where Apple sees the hand.
+        let onlyNotesPeople = maskLayers == .apple
+        if onlyNotesPeople, recording != .testClip {
+            penLook = nil
+            return
+        }
+        guard masksHand, isPlaced, !penWorkerIsBusy,
               // A hot phone gets a rest.
               // Without a hand there's no pen, so a few looks are enough.
               frame.timestamp > lastPenFrame + (penLook?.people.contains(true) == false ? 0.09 : isHot ? 0.06 : 0),
-              let people = frame.segmentationBuffer,
+              maskLayers == .ours || frame.segmentationBuffer != nil,
               let page = mode == .paper ? look.page : pictureOnSurface,
               let origin = placesOrigin(in: frame)
         else { return }
@@ -731,17 +747,19 @@ final class PictureSession: ObservableObject {
 
         let input = PenWorker.Input(
             picture: frame.capturedImage,
-            people: people,
+            people: maskLayers == .ours ? nil : frame.segmentationBuffer,
+            onlyNotesPeople: onlyNotesPeople,
             camera: CameraView(frame.camera, relativeTo: origin),
             time: frame.timestamp,
             page: page,
             isOnPaper: mode == .paper
         )
         let number = sceneNumber
+        let layers = maskLayers
         penWorkerIsBusy = true
         Task {
             let output = await penWorker.look(input)
-            if number == sceneNumber, masksHand, maskLayers != .apple {
+            if number == sceneNumber, masksHand, maskLayers == layers {
                 let wasCorrected = penLook?.correctedHand != nil
                 penLook = output
                 if wasCorrected != (output?.correctedHand != nil) {
@@ -930,7 +948,7 @@ final class PictureSession: ObservableObject {
     private static let smallestHand: Float = 0.004
 
     private func updateHandMask() {
-        if Self.canFindPeople {
+        if Self.canFindPeople || maskLayers == .ours {
             // On a surface, the pen's place is measured from the picture itself.
             let place = mode == .paper ? layout : PictureLayout()
             var mask: MaskPicture?
@@ -1187,7 +1205,10 @@ final class PictureSession: ObservableObject {
             pictureState: pictureState(in: frame),
             people: penLook.map { TestClip.packed($0.people) },
             area: penLook.map { TestClip.numbers(for: $0.page) },
-            pen: penLook?.pen.map { [$0.tip.x, $0.tip.y, $0.end.x, $0.end.y, $0.halfWidth] }
+            pen: penLook?.pen.map { [$0.tip.x, $0.tip.y, $0.end.x, $0.end.y, $0.halfWidth] },
+            masks: masksHand ? maskLayers.rawValue.lowercased() : "off",
+            peopleTime: penLook.map { time + $0.time - frame.timestamp },
+            cover: penLook.map { TestClip.packed($0.cover.map { $0 > 0.4 }) }
         )
     }
 
@@ -1392,7 +1413,7 @@ final class PictureSession: ObservableObject {
             return
         }
         // On paper the board's middle is the page's.
-        let watched = look.page ?? (Self.canFindPeople ? pictureOnSurface : watchedWall)
+        let watched = look.page ?? (findsPeople ? pictureOnSurface : watchedWall)
         let place = look.page == nil ? watched.pose : PicturePose(
             center: .zero, right: Vector(1, 0, 0), up: Vector(0, 1, 0), normal: Vector(0, 0, 1)
         )

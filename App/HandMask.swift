@@ -8,8 +8,9 @@ struct ColorImage {
     var colorBytesPerRow: Int
 }
 
-/// Finds hands, pens and anything else that lies on top of the page, on an iPhone
-/// without Apple's people detection. The others use HandAndPen.
+/// Finds hands, pens and anything else that lies on top of the page by its colour,
+/// without Apple's people detection. For iPhones that don't have it, and for the
+/// mask setting "Ours".
 ///
 /// It remembers how every small square of the page looks. A square that
 /// suddenly has another colour is covered. These rules keep it honest, and all
@@ -77,6 +78,11 @@ struct HandMask {
         /// Seconds until something that lies still counts as part of the page.
         static let stillTimeAtRim: Double = 12
         static let stillTimeInside: Double = 1.2
+        /// The same for skin that reaches in from outside: a hand that rests on
+        /// the page stays a hand.
+        static let stillTimeOfSkin: Double = 600
+        /// Skin is this much redder than paper, also in a shadow.
+        static let redOfSkin: Float = 0.095
     }
 
     /// Looks at the page in a new picture. `time` is in seconds.
@@ -234,7 +240,7 @@ struct HandMask {
         let isPaper = distance < Limits.paperColor && share > Limits.shadow
         // A shadow takes away one lamp and leaves another, so paper can turn
         // warmer or cooler. Skin is darker or clearly redder.
-        let isColoredShadow = share > 0.6 && distance < 0.2 && tone.red - paper.red < 0.095
+        let isColoredShadow = share > 0.6 && distance < 0.2 && tone.red - paper.red < Limits.redOfSkin
         let isGlare = share > 1.03
         if isPaper || isColoredShadow || isGlare { return false }
 
@@ -323,7 +329,8 @@ struct HandMask {
                     lastBrightness[square] = tone.brightness
                     unchangedSince[square] = time
                 }
-                if time - unchangedSince[square] > stillTime {
+                let isSkin = touchesRim && withoutLightChange(tone).red - (paper?.red ?? 0) > Limits.redOfSkin
+                if time - unchangedSince[square] > (isSkin ? Limits.stillTimeOfSkin : stillTime) {
                     known[square] = withoutLightChange(tone)
                 } else {
                     result[square] = true
@@ -357,5 +364,23 @@ struct HandMask {
                 action(y * Self.columns + x, abs(x - column) + abs(y - row))
             }
         }
+    }
+}
+
+/// Our own mask for the whole hand and its pen, without Apple's detection.
+struct ColorMask {
+    private var hand = HandMask()
+    private var finder = PenFinder()
+
+    /// Where something lies on the page.
+    var isCovered: [Bool] { hand.isCovered }
+    /// How much of each square hides the picture, from 0 to 1. PenFinder adds the
+    /// parts of a pen that have hardly any colour, such as a tip of grey metal.
+    private(set) var cover = [Float](repeating: 0, count: HandMask.columns * HandMask.rows)
+
+    mutating func update(page: Page, image: ColorImage, camera: CameraView, time: Double) {
+        hand.update(page: page, image: image, camera: camera, time: time)
+        finder.update(page: page, image: image, camera: camera, people: hand.isCovered, time: time)
+        cover = zip(hand.isCovered, finder.cover).map { $0 ? 1 : $1 }
     }
 }
