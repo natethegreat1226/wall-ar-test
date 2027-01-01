@@ -58,6 +58,17 @@ struct SurfaceFinder {
         return nil
     }
 
+    /// The table that ARKit has measured on the line of sight to a place in the room.
+    func measuredTable(behind place: Vector, seenFrom viewer: Vector) -> simd_float4x4? {
+        let query = ARRaycastQuery(
+            origin: viewer,
+            direction: normalized(place - viewer),
+            allowing: .existingPlaneGeometry,
+            alignment: .horizontal
+        )
+        return arView.session.raycast(query).first?.worldTransform
+    }
+
     /// Looks for a measured wall right behind a picture that was placed on a
     /// guess. The line of sight from where the person stood is kept, so the
     /// picture doesn't jump sideways for them.

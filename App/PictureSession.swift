@@ -77,7 +77,7 @@ final class PictureSession: ObservableObject {
         didSet { if masksHand != oldValue { changeHandMask() } }
     }
     /// Which masks are used, to compare them. Only the developer view changes it.
-    @Published var maskLayers = MaskLayers.both {
+    @Published var maskLayers = MaskLayers.ours {
         didSet {
             guard maskLayers != oldValue else { return }
             if (oldValue == .ours) != (maskLayers == .ours) {
@@ -789,12 +789,23 @@ final class PictureSession: ObservableObject {
         case .paper where isFindingPage:
             return .find(on: findSurface()?.pose)
         case .paper where look.page != nil:
-            return .follow
+            return .follow(table: look.isMeasured ? nil : measuredTable())
         case .surface where isPlaced:
             return .watchWall(watchedWall)
         default:
             return nil
         }
+    }
+
+    /// The table that ARKit has measured under the page, seen from the page's anchor.
+    private func measuredTable() -> PicturePose? {
+        guard let frame = arView.session.currentFrame, let page = look.page,
+              let origin = placesOrigin(in: frame) else { return nil }
+        let inRoom = origin * simd_float4x4(page.pose)
+        guard let table = surfaceFinder.measuredTable(behind: inRoom.position, seenFrom: frame.camera.transform.position)
+        else { return nil }
+        let pose = origin.inverse * table
+        return PicturePose(center: pose.position, right: pose.xAxis, up: -pose.zAxis, normal: pose.yAxis)
     }
 
     /// The part of the wall that's checked for hands: the picture and a bit
@@ -867,6 +878,11 @@ final class PictureSession: ObservableObject {
         showHands()
         if showsDeveloperMarks {
             board.edgeMarks.update(page: page, sides: newLook.sides)
+        }
+        if let oldPage = old.page, abs(page.width / oldPage.width - 1) > 0.1 {
+            // Laid on another table height. On the screen it's in the same place.
+            glide.reset()
+            log("page laid on the measured table, \(pageSizeText(page))")
         }
         if old.page?.width != page.width || old.page?.height != page.height || old.bend != newLook.bend {
             updatePicture()

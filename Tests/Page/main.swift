@@ -46,6 +46,22 @@ let found = withImage(film(truth, firstCamera)) { tracker.start(with: rough!, im
 check(found, "find: the edges are confirmed")
 check(millimetres(tracker.page, from: truth) < 12, "find: \(millimetres(tracker.page, from: truth)) mm off, with the desk 6 mm too high")
 
+// 1b. ARKit's first guess was 10 cm too high, so the page seems smaller. Once the
+// table is measured, it's laid there. A page on a pad stays where it is.
+func deskPose(_ height: Float) -> PicturePose {
+    PicturePose(surfacePoint: Vector(0, height, 0), surfaceNormal: Vector(0, 1, 0),
+                cameraPosition: firstCamera.position, cameraUp: -firstCamera.down)
+}
+var floating = PageTracker()
+let roughHigh = Page(cornerPixels: [2, 1, 0, 3].map { roughCorners[$0] }, camera: firstCamera, surface: deskPose(0.1))!
+withImage(film(truth, firstCamera)) { image in
+    _ = floating.start(with: roughHigh, image: image, camera: firstCamera)
+    let before = floating.page?.width ?? 0
+    check(!floating.lay(on: deskPose(0.08), image: image, camera: firstCamera, time: 1), "table: a page on a pad isn't moved")
+    check(floating.lay(on: deskPose(0), image: image, camera: firstCamera, time: 2), "table: a page 10 cm above the table is laid on it")
+    check(millimetres(floating.page, from: truth) < 6, "table: then \(millimetres(floating.page, from: truth)) mm off, width \(before) -> \(floating.page?.width ?? 0)")
+}
+
 // 2. Walk around it. The size and the desk's height must come out right.
 for angle in stride(from: Float(0), through: 40, by: 4) {
     let view = camera(angleAround: angle, height: 0.45, distance: 0.3)

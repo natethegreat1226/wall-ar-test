@@ -111,6 +111,18 @@ for (index, picture) in clip.pictures.enumerated() where picture.anchor != nil &
             _ = tracker.start(with: rough, image: image, camera: view)
         }
         guard tracker.page != nil else { return }
+        // The app asks ARKit for the plane on the line of sight. Here it's the newest level one.
+        if let plane = clip.planes?.last(where: { $0.time <= picture.time && $0.transform?.count == 16 }),
+           let table = plane.transform.map({ $0.map(Float.init) }), let anchor = picture.anchor, table[5] > 0.9 {
+            func turned(_ direction: Vector) -> Vector { Vector((0..<3).map { dot(direction, column($0, of: anchor)) }) }
+            let pose = PicturePose(
+                center: turned(column(3, of: table) - column(3, of: anchor)), right: turned(column(0, of: table)),
+                up: turned(-column(2, of: table)), normal: turned(column(1, of: table))
+            )
+            if tracker.lay(on: pose, image: image, camera: view, time: picture.time) {
+                print("laid on the table at \(picture.time) s, now \(tracker.page!.width) x \(tracker.page!.height)")
+            }
+        }
         var before = Date()
         tracker.follow(image: image, camera: view, time: picture.time, isTouched: picture.handShare > 0.004,
                        hand: picture.handShare < 0.7 ? picture.people.map { TestClip.unpacked($0, count: HandMask.columns * HandMask.rows) } : nil)

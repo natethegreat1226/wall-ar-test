@@ -55,7 +55,7 @@ final class PictureSession: ObservableObject {
     @Published var opacity: Float = 0.7
     @Published var filter = PictureFilter()
     @Published var masksHand = true
-    @Published var maskLayers = MaskLayers.both
+    @Published var maskLayers = MaskLayers.ours
     @Published var zoom = ViewZoom()
     @Published var usesWideLens = false
     static let hasWideLens = ProcessInfo.processInfo.arguments.contains("lens")

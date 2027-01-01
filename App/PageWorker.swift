@@ -18,8 +18,9 @@ actor PageWorker {
         enum Job {
             /// Find a sheet of paper on this table. Nil if ARKit doesn't know one yet.
             case find(on: PicturePose?)
-            /// Follow the sheet that was found.
-            case follow
+            /// Follow the sheet that was found. The table is where ARKit has
+            /// measured it under the sheet, if it has.
+            case follow(table: PicturePose?)
             /// Check that the board is still in place on the wall, and look for
             /// hands in this part of it.
             case watchWall(Page)
@@ -100,7 +101,8 @@ actor PageWorker {
             switch input.job {
             case .find(let table):
                 findPage(on: table, input, image.gray)
-            case .follow:
+            case .follow(let table):
+                if let table { _ = tracker.lay(on: table, image: image.gray, camera: input.camera, time: input.time) }
                 followPage(input, image.gray)
                 watched = tracker.page
             case .watchWall(let wall):

@@ -71,6 +71,7 @@ struct PageTracker {
     private(set) var bend = PageBend()
     private var lastHeld = -Double.infinity
     private var liftWatch = LiftWatch()
+    private var lastTableLook = -Double.infinity
     private var lastLongerLook = -Double.infinity
     private var longerSheetSeen: Page?
     /// The plane that was measured. The paper can lie a little askew to it.
@@ -167,6 +168,8 @@ struct PageTracker {
         /// A sheet that sticks out this far was found at its full length.
         static let farFromRough: Float = 0.02
         static let longerInterval = 0.3
+        static let tableInterval = 0.3
+        static let wrongTable: Float = 0.04
         /// Seconds that a lifted page may stay where it is with too little to go by.
         static let timeWithoutHold = 0.8
         /// A corner that is this far off isn't just seen a little wrong.
@@ -274,6 +277,23 @@ struct PageTracker {
         hasStandardSize = found.isStandard
         status = .following
         return true
+    }
+
+    /// ARKit's first guess of the table can be 10 cm too high or too low. The page
+    /// then seems to have an odd size, and slides over the table whenever the phone
+    /// moves. As soon as ARKit has measured the table under it, the page is laid
+    /// there and fitted again. Returns true if that happened.
+    mutating func lay(on table: PicturePose, image: GrayImage, camera: CameraView, time: Double) -> Bool {
+        guard let page, !isMeasured, !hasStandardSize, time - lastTableLook >= Limits.tableInterval else { return false }
+        lastTableLook = time
+        // A pad or a book can be this high, so less doesn't say that it's wrong.
+        guard abs(dot(page.pose.center - table.center, table.normal)) > Limits.wrongTable else { return false }
+        var rough = page
+        rough.pose = page.pose.laid(onto: table.center, normal: table.normal, seenFrom: camera.position)
+        let scale = length(rough.pose.center - camera.position) / length(page.pose.center - camera.position)
+        rough.width *= scale
+        rough.height *= scale
+        return start(with: rough, image: image, camera: camera)
     }
 
     private func firstFit(
