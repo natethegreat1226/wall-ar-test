@@ -123,6 +123,8 @@ struct PenFinder {
         /// This share of a hand can't look exactly like the bare page.
         static let mostPageInHand: Float = 0.45
 
+        /// How far a tip without colour reaches, in millimetres.
+        static let longestTip = 10
         /// How far a pen can stick out of the hand, in metres.
         static let longestPen: Float = 0.16
         /// The part of it that must be seen.
@@ -274,6 +276,13 @@ struct PenFinder {
                     for near in along - 1...along + 1 { handOnLine[near] = true }
                 }
             }
+            // Where the pen is sure: its coloured parts and the hand.
+            var isSure = handOnLine
+            for i in 0..<Self.count where strength[i] > 0.7 {
+                let place = Self.place(of: i, size: size) - line.middle
+                let along = Int((place * line.direction).sum() * 1000) + 200
+                if abs((place * across).sum()) < line.halfWidth, along >= 0, along < 400 { isSure[along] = true }
+            }
             for i in 0..<Self.count where !people[i] && strength[i] < 1 && distance[i] < 60 {
                 let place = Self.place(of: i, size: size) - line.middle
                 let aside = abs((place * across).sum()), along = abs((place * line.direction).sum())
@@ -290,6 +299,17 @@ struct PenFinder {
                 let millimetre = Int((place * line.direction).sum() * 1000) + 200
                 let isBack = handOnLine[max(0, millimetre - 20)..<max(0, min(400, millimetre))].contains(true)
                     && handOnLine[min(400, max(0, millimetre))..<min(400, max(0, millimetre + 20))].contains(true)
+                // Further out than a tip of metal reaches, a shadow can lie on the line.
+                // It goes on beside the line, but a pen doesn't.
+                if !isBack, !isSure[max(0, min(399, millimetre - Limits.longestTip))...max(0, min(399, millimetre + Limits.longestTip))].contains(true) {
+                    let goesOnBeside = [Float(-1), 1].contains { side in
+                        let beside = place + line.middle + across * side * (line.halfWidth + 0.004)
+                        guard let next = Self.square(at: beside, size: size), !people[next],
+                              let nextTone = tones[next], let nextBare = page[next] else { return false }
+                        return abs(nextTone.brightness / max(8, nextBare.brightness) - share) < 0.07
+                    }
+                    if goesOnBeside { continue }
+                }
                 if isBack || abs(share - 1) > 0.07 || tone.colorDistance(to: bare) > 0.03 { strength[i] = max(strength[i], 0.9) }
             }
         }
@@ -328,6 +348,12 @@ struct PenFinder {
         }
         cover = Self.closed(seenCover)
         followCover(isConnected, size: size, time: time)
+    }
+
+    private static func square(at place: SIMD2<Float>, size: (width: Float, height: Float)) -> Int? {
+        let column = Int(((place.x / size.width + 0.5) * Float(columns)).rounded(.down))
+        let row = Int(((0.5 - place.y / size.height) * Float(rows)).rounded(.down))
+        return (0..<columns).contains(column) && (0..<rows).contains(row) ? row * columns + column : nil
     }
 
     private static func place(of square: Int, size: (width: Float, height: Float)) -> SIMD2<Float> {

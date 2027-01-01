@@ -422,6 +422,19 @@ check(isMasked(18, 18.8) && isMasked(13, 14), "whole hand: a hand that rests for
 for i in 0..<5 { colorLook(62 + Double(i) / 30) { _, _ in bare } }
 check(!isMasked(18, 18.8) && !isMasked(13, 14), "whole hand: the picture is back when the hand is gone")
 
+// A wide shadow lies where the pen points to.
+var shadowFinder = PenFinder()
+for i in 0..<20 { handLook(&shadowFinder, time: Double(i) / 30, people: { _, _ in false }) { _, _ in bare } }
+for i in 0..<5 {
+    handLook(&shadowFinder, time: 0.7 + Double(i) / 30, people: isHand) { x, y in
+        let color = scene(x, y, pen: penBlue)
+        return x < 12 && y > 15 && y < 25 && !isPen(x, y) ? shade : color
+    }
+}
+func isInCover(_ x: Float, _ y: Float) -> Bool { shadowFinder.cover[Int(y * 5) * HandMask.columns + Int(x * 5)] > 0.4 }
+check(isInCover(9.6, 17.7), "pen in a shadow: it's hidden up to its tip")
+check(!isInCover(6.3, 19.3) && !isInCover(5.4, 19.7), "pen in a shadow: the shadow past the tip isn't")
+
 // The enlarged view.
 var viewZoom = ViewZoom()
 let screenSize = CGSize(width: 400, height: 800)
